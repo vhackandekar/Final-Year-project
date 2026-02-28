@@ -5,7 +5,7 @@ const notificationSchema = new mongoose.Schema({
     recipientRole: { type: String, enum: ['USER', 'ADMIN'], default: 'USER' },
     type: {
         type: String,
-        enum: ['refill', 'order', 'stock_alert', 'payment_failed', 'order_cancelled', 'payment', 'refund', 'prescription', 'prescription_alert'],
+        enum: ['refill', 'order', 'stock_alert', 'payment_failed', 'order_cancelled', 'payment', 'refund', 'prescription', 'prescription_alert', 'medicine_available'],
         required: true
     },
     message: { type: String, required: true },

@@ -291,7 +291,7 @@ exports.chat = async (req, res) => {
             metadata: { userMessage, userName: user?.name }
         }) : null;
 
-        const availableMedicines = await Medicine.find({ stock: { $gt: 0 } }).select('name stock price prescriptionRequired dosage');
+        const availableMedicines = await Medicine.find().select('name stock price prescriptionRequired dosage');
         const userPrescriptions = await Prescription.find({
             userId,
             validTill: { $gt: new Date() }
@@ -345,29 +345,83 @@ exports.chat = async (req, res) => {
 
         // B. FINALIZING ORDER (CONFIRM_ORDER or ORDER_PAYMENT)
         if (agentResult.intent === 'CONFIRM_ORDER' || agentResult.intent === 'ORDER_PAYMENT') {
-            const pendingConf = await OrderConfirmation.findOne({ userId, status: 'WAITING' }).sort({ createdAt: -1 });
+            let pendingConf = await OrderConfirmation.findOne({ userId, status: 'WAITING' }).sort({ createdAt: -1 });
+
+            let finalItems = [];
+            let finalTotal = 0;
 
             if (!pendingConf) {
-                if (logicSpan) logicSpan.end({ output: "NO_PENDING_ORDER_FOUND" });
+                // FALLBACK: Build order from AI items if no confirmation exists (e.g., just provided dosage)
+                if (agentResult.items && agentResult.items.length > 0) {
+                    for (const item of agentResult.items) {
+                        const medicine = await Medicine.findOne({ name: new RegExp(item.medicine_name, 'i') });
+                        if (medicine) {
+                            finalItems.push({
+                                medicineId: medicine._id,
+                                quantity: item.quantity || 1,
+                                dosage: item.dosage || (agentResult.requiresDosage ? "PENDING" : "As directed by physician")
+                            });
+                            finalTotal += (medicine.price * (item.quantity || 1));
+                        }
+                    }
+                } else {
+                    if (logicSpan) logicSpan.end({ output: "NO_PENDING_ORDER_FOUND" });
+                    if (langfuse) await langfuse.flushAsync();
+                    return res.json({ agentResponse: agentResult, workflowStatus: 'NO_PENDING_ORDER' });
+                }
+            } else {
+                finalItems = pendingConf.pendingOrderData.items;
+                finalTotal = pendingConf.pendingOrderData.totalAmount;
+            }
+
+            // Clinical Safety - Final check for dosage selection
+            const validSchedules = ["1 tablet one day", "2 tablets 1 day", "3 tablet one day", "As directed by physician"];
+
+            // Map AI-provided dosages into the items
+            const processedItems = finalItems.map(item => {
+                const searchName = item.medicine_name || '';
+                const aiItem = agentResult.items?.find(ai =>
+                    ai.medicine_name.toLowerCase().includes(searchName.toLowerCase()) ||
+                    searchName.toLowerCase().includes(ai.medicine_name.toLowerCase())
+                );
+                if (aiItem && aiItem.dosage && validSchedules.includes(aiItem.dosage)) {
+                    item.dosage = aiItem.dosage;
+                }
+                return item;
+            });
+
+            const missingDosageItems = processedItems.filter(item =>
+                !item.dosage || !validSchedules.includes(item.dosage)
+            );
+
+            if (missingDosageItems.length > 0 || agentResult.requiresDosage) {
+                agentResult.requiresDosage = true;
+                agentResult.dosageOptions = ["1 tablet one day", "2 tablets 1 day", "3 tablet one day", "As directed by physician"];
+                agentResult.answer = `Clinical protocol requires you to select your prescribed schedule for: ${missingDosageItems.map(i => i.medicine_name || 'medication').join(', ')}. Please pick one below:`;
+
+                if (logicSpan) logicSpan.end({ output: "AWAITING_DOSAGE_DURING_CONFIRMATION" });
                 if (langfuse) await langfuse.flushAsync();
-                return res.json({ agentResponse: agentResult, workflowStatus: 'NO_PENDING_ORDER' });
+                return res.json({ agentResponse: agentResult, workflowStatus: 'AWAITING_DOSAGE' });
             }
 
             const result = await OrderPlacementAgent.processOrder(
                 userId,
-                pendingConf.pendingOrderData.items,
-                pendingConf.pendingOrderData.totalAmount,
+                processedItems,
+                finalTotal,
                 trace,
                 sessionId
             );
 
             if (!result.success) throw new Error(result.error);
 
-            pendingConf.status = 'CONFIRMED';
-            await pendingConf.save();
+            if (pendingConf) {
+                pendingConf.status = 'CONFIRMED';
+                await pendingConf.save();
+            }
+
             await Cart.findOneAndUpdate({ userId, status: 'PENDING' }, { $set: { items: [] } });
 
-            if (logicSpan) logicSpan.end({ output: "ORDER_CREATED_AWAITING_PAYMENT" });
+            if (logicSpan) logicSpan.end({ output: "ORDER_PLACED_SUCCESSFULLY" });
             if (langfuse) await langfuse.flushAsync();
             return res.json({ agentResponse: agentResult, order: result.order, workflowStatus: 'ORDER_PLACED' });
         }
@@ -471,22 +525,54 @@ exports.chat = async (req, res) => {
         // F. ACTIONABLE NEW REQUESTS (ORDER_MEDICINE or ADD_TO_CART)
         const actionableIntents = ['ORDER_MEDICINE', 'ADD_TO_CART'];
         if (actionableIntents.includes(agentResult.intent)) {
+            console.log("------------------------------------------");
+            console.log("DEBUG: Agent Result for Order/Cart Protocol");
+            console.log("Intent:", agentResult.intent);
+            console.log("Requires Dosage:", agentResult.requiresDosage);
+            console.log("Thought Process:", agentResult.thought_process);
+            console.log("------------------------------------------");
+
+            // NEW: Restrict if dosage is required
+            if (agentResult.requiresDosage) {
+                console.log("DEBUG: Dosage selection block triggered.");
+                if (logicSpan) logicSpan.end({ output: "AWAITING_DOSAGE_SELECTION" });
+                if (langfuse) await langfuse.flushAsync();
+                return res.json({
+                    agentResponse: agentResult,
+                    workflowStatus: 'AWAITING_DOSAGE'
+                });
+            }
 
             const itemsToValidate = (agentResult.items && agentResult.items.length > 0)
                 ? agentResult.items.map(item => ({
                     medicine_name: item.medicine_name,
                     quantity: item.quantity || 1,
-                    dosage: item.dosage || (availableMedicines.find(m => m.name.toLowerCase() === item.medicine_name.toLowerCase())?.dosage)
+                    dosage: item.dosage // REMOVED DB FALLBACK
                 }))
                 : [{
                     medicine_name: agentResult.medicine_name,
                     quantity: agentResult.quantity || 1,
-                    dosage: agentResult.dosage || (availableMedicines.find(m => m.name.toLowerCase() === agentResult.medicine_name?.toLowerCase())?.dosage)
+                    dosage: agentResult.dosage // REMOVED DB FALLBACK
                 }];
 
             const safetyResult = await SafetyAgent.validateOrder(userId, itemsToValidate, trace, sessionId);
 
             if (!safetyResult.isApproved) {
+                // NEW: Specific handling for LOW_STOCK to ask for notification permission
+                const lowStockDetail = safetyResult.details.find(d => d.reason === 'LOW_STOCK');
+                if (lowStockDetail) {
+                    agentResult.answer = `Currently, ${lowStockDetail.medicine_name} is out of stock. Whenever the medicine is available in stock should I notify you?`;
+                    agentResult.intent = 'GENERAL_QUERY'; // Reset to query to wait for 'Yes'
+
+                    if (trace) trace.update({ output: "OUT_OF_STOCK_PERMISSION_REQUESTED" });
+                    if (langfuse) await langfuse.flushAsync();
+
+                    return res.json({
+                        agentResponse: agentResult,
+                        workflowStatus: 'OUT_OF_STOCK_QUERY'
+                    });
+                }
+
                 const safetyMessage = `I'm sorry, I cannot proceed with this request. ${safetyResult.reasons.join(' ')}`;
 
                 if (trace) {
@@ -522,18 +608,49 @@ exports.chat = async (req, res) => {
                 return res.json({ agentResponse: agentResult, workflowStatus: 'ADDED_TO_CART' });
             }
 
-            // ORDER_MEDICINE Confirmation
+            // ORDER_MEDICINE Confirmation (Staging Phase)
             let calcTotal = 0;
             const confirmedItems = [];
+            let needsDosageSelection = false;
+
             for (const details of safetyResult.details) {
                 const medicine = await Medicine.findById(details.medicineId);
                 if (medicine) {
                     const reqItem = itemsToValidate.find(i => i.medicine_name.toLowerCase() === medicine.name.toLowerCase());
                     const qty = reqItem?.quantity || 1;
-                    const dosage = reqItem?.dosage || medicine.dosage || "As directed";
+
+                    // List of approved clinical schedules
+                    const validSchedules = ["1 tablet one day", "2 tablets 1 day", "3 tablet one day", "As directed by physician"];
+
+                    // If no clinical dosage is found in the request, or it's a generic strength, we mark it as needing selection
+                    if (!reqItem?.dosage || !validSchedules.includes(reqItem.dosage)) {
+                        console.log(`DEBUG: Item ${medicine.name} has invalid dosage schedule: [${reqItem?.dosage}]. Forcing selection.`);
+                        needsDosageSelection = true;
+                    }
+
+                    const dosage = reqItem?.dosage || "As directed";
                     calcTotal += (medicine.price * qty);
-                    confirmedItems.push({ medicineId: medicine._id, quantity: qty, dosage });
+                    confirmedItems.push({
+                        medicineId: medicine._id,
+                        medicine_name: medicine.name, // Added for easier identification
+                        quantity: qty,
+                        dosage
+                    });
                 }
+            }
+
+            // RELAXED: Don't block for dosage in the staging phase (Price Quote Phase).
+            // We will block only during final confirmation (CONFIRM_ORDER).
+            if (agentResult.requiresDosage) {
+                console.log("DEBUG: AI explicitly required dosage in staging. Triggering.");
+                agentResult.dosageOptions = ["1 tablet one day", "2 tablets 1 day", "3 tablet one day", "As directed by physician"];
+
+                if (logicSpan) logicSpan.end({ output: "AWAITING_DOSAGE_DURING_STAGING" });
+                if (langfuse) await langfuse.flushAsync();
+                return res.json({
+                    agentResponse: agentResult,
+                    workflowStatus: 'AWAITING_DOSAGE'
+                });
             }
 
             await OrderConfirmation.deleteMany({ userId, status: 'WAITING' });
@@ -581,6 +698,63 @@ exports.chat = async (req, res) => {
             if (logicSpan) logicSpan.end({ output: "AWAITING_CONFIRMATION" });
             if (langfuse) await langfuse.flushAsync();
             return res.json({ agentResponse: agentResult, workflowStatus: 'AWAITING_CONFIRMATION' });
+        }
+
+        // G. STOCK NOTIFICATION SUBSCRIPTION
+        if (agentResult.intent === 'NOTIFY_STOCK') {
+            const medicineName = agentResult.items?.[0]?.medicine_name || agentResult.medicine_name || '';
+            console.log(`[NOTIFY_DEBUG] AI requested stock notification for: [${medicineName}]`);
+
+            const userWords = userMessage.toLowerCase();
+            const predictedLower = medicineName.toLowerCase();
+
+            const isAffirmative = userWords.match(/\b(yes|yeah|sure|ok|okay|notify|definitely|absolutely)\b/i);
+
+            // Search for medicine in user words or synonyms
+            const containsMention = userWords.includes(predictedLower) ||
+                (predictedLower === 'ibuprofen' && userWords.includes('advil')) ||
+                (predictedLower === 'paracetamol' && userWords.includes('panadol'));
+
+            // If not mentioned and it's an affirmation, check history to ensure the AI isn't hallucinating a random med
+            if (!containsMention && isAffirmative) {
+                const lastAssistantMsg = (chatHistory || []).reverse().find(m => m.role === 'ai' || m.role === 'agent');
+                const lastAssistantContent = lastAssistantMsg?.content?.toLowerCase() || '';
+
+                // If the last assistant message doesn't contain the predicted medicine name or its synonyms, it's a hallucination
+                const historyContainsMed = lastAssistantContent.includes(predictedLower) ||
+                    (predictedLower === 'ibuprofen' && lastAssistantContent.includes('advil')) ||
+                    (predictedLower === 'paracetamol' && lastAssistantContent.includes('panadol'));
+
+                if (!historyContainsMed) {
+                    console.warn(`[NOTIFY_SECURITY] Blocked hallucination: AI tried to notify for [${medicineName}] but it wasn't in history or user message.`);
+                    agentResult.answer = "I'm sorry, I might have gotten confused. Which medicine would you like me to notify you about?";
+                    return res.json({ agentResponse: agentResult, workflowStatus: 'HALLUCINATION_BLOCKED' });
+                }
+            } else if (!containsMention && !isAffirmative && userMessage.length > 3) {
+                console.warn(`[NOTIFY_SECURITY] Blocked suspected cross-talk: AI tried to notify for [${medicineName}] but user said [${userMessage}]`);
+                agentResult.answer = `I'm sorry, I don't have enough information to set up a notification for that brand. Did you mean something else?`;
+                return res.json({ agentResponse: agentResult, workflowStatus: 'HALLUCINATION_BLOCKED' });
+            }
+
+            const StockAlert = require("../schema/StockAlert");
+            const medicine = await Medicine.findOne({ name: new RegExp(medicineName, 'i') });
+
+            if (medicine) {
+                // Simplified: Just add/update and confirm
+                await StockAlert.findOneAndUpdate(
+                    { userId, medicineId: medicine._id, notified: false },
+                    { userId, medicineId: medicine._id, notified: false },
+                    { upsert: true }
+                );
+                agentResult.answer = `Ok, I will notify you once ${medicine.name} is in stock!`;
+            } else {
+                console.warn(`[NOTIFY_ERROR] Medicine [${medicineName}] not found in database.`);
+                agentResult.answer = `I couldn't find ${medicineName || 'that medicine'} in our catalog. Would you like me to check for something else?`;
+            }
+
+            if (logicSpan) logicSpan.end({ output: "NOTIFY_STOCK_COMPLETED" });
+            if (langfuse) await langfuse.flushAsync();
+            return res.json({ agentResponse: agentResult, workflowStatus: 'NOTIFY_STOCK_ADDED' });
         }
 
         // Create persistent log of the conversation

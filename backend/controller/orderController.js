@@ -197,6 +197,7 @@ exports.cancelOrder = async (req, res) => {
             return res.status(400).json({ error: 'Order is already cancelled.' });
         }
 
+<<<<<<< HEAD
         // Revert stock
         console.log(`Reverting stock for order ${orderId}`);
         for (const item of order.items) {
@@ -206,6 +207,10 @@ exports.cancelOrder = async (req, res) => {
                 });
             }
         }
+=======
+        // No stock reversion needed here as stock isn't deducted until delivery.
+        // And we already block cancelling if status is DELIVERED.
+>>>>>>> origin/AdminGayatri
 
         order.status = 'CANCELLED';
         await order.save();

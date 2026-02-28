@@ -5,8 +5,9 @@ const vendorSchema = new mongoose.Schema({
     email: { type: String, required: true },
     phone: { type: String, required: true },
     address: { type: String },
-    medicinesProvided: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Medicine' }],
-    status: { type: String, enum: ['active', 'inactive'], default: 'active' }
+    status: { type: String, enum: ['Active', 'Inactive'], default: 'Active' },
+    averageLeadTime: { type: Number, default: 3 }, // in days
+    medicines: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Medicine' }],
 }, { timestamps: true });
 
 module.exports = mongoose.model('Vendor', vendorSchema);

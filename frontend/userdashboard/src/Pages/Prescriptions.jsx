@@ -7,7 +7,7 @@ import {
     FileSearch, AlertTriangle, RefreshCw, MessageSquare
 } from 'lucide-react';
 import { Card, Button, Badge, Toast } from '../Component/UI';
-import { medicineAPI, prescriptionAPI } from '../services/api';
+import { medicineAPI, prescriptionAPI, stockAlertAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
@@ -110,12 +110,137 @@ const PrescriptionsPage = () => {
                                 <p className="text-sm opacity-60 text-brand-text-secondary">To upload a new prescription, please use the 📎 icon in the <strong>AI Pharmacist Chatbot</strong>. Our AI will automatically identify the medication and verify it in real-time.</p>
                             </div>
                         </div>
+<<<<<<< HEAD
                         <Button
                             onClick={() => window.location.href = '/chat'}
                             className="whitespace-nowrap flex items-center gap-2 group"
                         >
                             Open Chatbot <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
                         </Button>
+=======
+
+                        <form onSubmit={handleUpload} className="space-y-6">
+                            <div className="space-y-2 relative">
+                                <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">Search Medication</label>
+                                <div className="relative">
+                                    <input
+                                        type="text"
+                                        placeholder="Type medicine name..."
+                                        value={selectedMedicine ? selectedMedicine.name : searchTerm}
+                                        onChange={(e) => {
+                                            setSearchTerm(e.target.value);
+                                            setSelectedMedicine(null);
+                                            setIsDropdownOpen(true);
+                                        }}
+                                        onFocus={() => setIsDropdownOpen(true)}
+                                        className="w-full bg-brand-background border border-brand-border-color rounded-xl px-4 py-3.5 text-sm font-bold text-brand-text-primary outline-none focus:border-brand-primary/50 transition-all shadow-inner"
+                                    />
+                                    {selectedMedicine && (
+                                        <button
+                                            type="button"
+                                            onClick={() => { setSelectedMedicine(null); setSearchTerm(''); }}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-brand-hover-tint rounded-lg text-rose-500"
+                                        >
+                                            <X size={14} />
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* Custom Autocomplete Dropdown */}
+                                <AnimatePresence>
+                                    {isDropdownOpen && !selectedMedicine && searchTerm.length > 0 && (
+                                        <motion.div
+                                            initial={{ opacity: 0, y: -10 }}
+                                            animate={{ opacity: 1, y: 0 }}
+                                            exit={{ opacity: 0, y: -10 }}
+                                            className="absolute z-50 w-full mt-2 bg-brand-card border border-brand-border-color rounded-2xl shadow-2xl max-h-60 overflow-y-auto backdrop-blur-xl"
+                                        >
+                                            {medicines.filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase())).length > 0 ? (
+                                                medicines
+                                                    .filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase()))
+                                                    .map(m => (
+                                                        <button
+                                                            key={m._id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                if (m.stock > 0) {
+                                                                    setSelectedMedicine(m);
+                                                                    setIsDropdownOpen(false);
+                                                                }
+                                                            }}
+                                                            className={`w-full text-left px-4 py-3 hover:bg-brand-primary/10 transition-colors flex items-center justify-between group ${m.stock === 0 ? 'cursor-default opacity-80' : ''}`}
+                                                        >
+                                                            <div className="flex flex-col">
+                                                                <span className="text-sm font-bold text-brand-text-primary">{m.name}</span>
+                                                                <div className="flex items-center space-x-2">
+                                                                    <span className="text-[10px] opacity-40 uppercase font-black">{m.category || m.unitType}</span>
+                                                                    {m.stock === 0 && (
+                                                                        <span className="text-[9px] font-black text-rose-500 uppercase tracking-tighter bg-rose-500/10 px-1.5 py-0.5 rounded">Out of Stock</span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+
+                                                            {m.stock > 0 ? (
+                                                                <ArrowRight size={14} className="opacity-0 group-hover:opacity-100 -translate-x-2 group-hover:translate-x-0 transition-all text-brand-primary" />
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={async (e) => {
+                                                                        e.stopPropagation();
+                                                                        try {
+                                                                            const { data } = await stockAlertAPI.subscribe(m._id);
+                                                                            setToastMsg(data.message);
+                                                                            setToastType('success');
+                                                                            setShowToast(true);
+                                                                        } catch (err) {
+                                                                            setToastMsg(err.response?.data?.error || "Subscription failed");
+                                                                            setToastType('error');
+                                                                            setShowToast(true);
+                                                                        }
+                                                                    }}
+                                                                    className="px-3 py-1.5 bg-brand-primary text-white text-[9px] font-black uppercase tracking-widest rounded-lg hover:bg-brand-secondary transition-all shadow-sm shadow-brand-primary/20"
+                                                                >
+                                                                    Notify Me
+                                                                </button>
+                                                            )}
+                                                        </button>
+                                                    ))
+                                            ) : (
+                                                <div className="p-4 text-center text-[10px] font-black uppercase opacity-20 tracking-widest">
+                                                    No medicines matched
+                                                </div>
+                                            )}
+                                        </motion.div>
+                                    )}
+                                </AnimatePresence>
+                            </div>
+
+                            <div className="space-y-2">
+                                <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">Document Source</label>
+                                <label className="group block cursor-pointer">
+                                    <input type="file" onChange={(e) => setFile(e.target.files[0])} className="hidden" accept="image/*,.pdf" />
+                                    <div className={`
+                                        w-full h-32 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center p-4 transition-all duration-300
+                                        ${file ? 'border-brand-primary bg-brand-primary/5 shadow-inner' : 'border-brand-border-color hover:border-brand-primary/30'}
+                                    `}>
+                                        <FileText size={20} className={file ? 'text-brand-primary animate-bounce' : 'opacity-20'} />
+                                        <span className="text-[10px] font-black uppercase tracking-widest mt-2 truncate w-full text-center">
+                                            {file ? file.name : 'Attach Prescription'}
+                                        </span>
+                                    </div>
+                                </label>
+                            </div>
+
+                            <Button
+                                type="submit"
+                                className="w-full py-4 uppercase tracking-[0.2em] text-[10px] shadow-lg shadow-brand-primary/20"
+                                disabled={isUploading || !file}
+                                loading={isUploading}
+                            >
+                                Start Autonomous Scan
+                            </Button>
+                        </form>
+>>>>>>> origin/AdminGayatri
                     </Card>
                 </div>
 

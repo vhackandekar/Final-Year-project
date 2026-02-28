@@ -25,7 +25,11 @@ const MyOrders = () => {
   };
 
   const activeOrders = orders.filter(order =>
+<<<<<<< HEAD
     ['Awaiting Payment', 'Placed', 'CONFIRMED', 'IN_WAREHOUSE', 'SHIPPED', 'PENDING', 'PAYMENT_PENDING'].includes(order.status)
+=======
+    ['Awaiting Payment', 'Placed', 'CONFIRMED', 'IN_WAREHOUSE', 'SHIPPED'].includes(order.status)
+>>>>>>> origin/AdminGayatri
   );
 
   return (
@@ -40,6 +44,7 @@ const MyOrders = () => {
             <p className="text-xs opacity-50 font-bold">Real-time pharmacy logistics</p>
           </div>
         </div>
+<<<<<<< HEAD
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" className="h-10 px-6 font-black text-[10px] uppercase tracking-widest border-2 border-black/5 dark:border-white/10 hover:border-black/10 dark:hover:border-white/20 dark:text-white">
             <Calendar size={14} className="mr-2" />
@@ -49,6 +54,9 @@ const MyOrders = () => {
             New Request
           </Button>
         </div>
+=======
+        {/* Removed Logs and New Request buttons as requested */}
+>>>>>>> origin/AdminGayatri
       </div>
 
       <div className="space-y-4">
@@ -103,6 +111,7 @@ const MyOrders = () => {
                 </div>
 
                 <div className="flex items-center gap-3 w-full md:w-auto shrink-0 border-t md:border-t-0 md:border-l border-black/5 dark:border-white/10 pt-4 md:pt-0 md:pl-6 mt-2 md:mt-0">
+<<<<<<< HEAD
                   {['PENDING', 'CONFIRMED', 'PROCESSING'].includes(order.status?.toUpperCase()) && (
                     <Button
                       variant="error"
@@ -118,6 +127,21 @@ const MyOrders = () => {
                       Cancel
                     </Button>
                   )}
+=======
+                  <Button
+                    variant="error"
+                    size="sm"
+                    className="flex-1 md:flex-none h-10 px-4 bg-transparent text-red-400 hover:text-red-500 hover:bg-red-50 font-black text-[9px] uppercase tracking-widest border-none transition-all"
+                    onClick={() => {
+                      if (window.confirm("Are you sure you want to cancel this prescription?")) {
+                        cancelOrder(order.fullId);
+                      }
+                    }}
+                  >
+                    <XCircle size={14} className="mr-1.5" />
+                    Cancel
+                  </Button>
+>>>>>>> origin/AdminGayatri
                   <Button
                     variant="secondary"
                     size="sm"

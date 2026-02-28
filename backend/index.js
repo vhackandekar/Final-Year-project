@@ -22,9 +22,14 @@ const prescriptionRoutes = require('./routes/prescriptionRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const webhookRoutes = require('./routes/webhookRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const vendorRoutes = require('./routes/vendorRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
+<<<<<<< HEAD
 const voiceRoutes = require('./routes/voiceRoutes');
 const vendorRoutes = require('./routes/vendorRoutes');
+=======
+const stockAlertRoutes = require('./routes/stockAlertRoutes');
+>>>>>>> origin/AdminGayatri
 
 //midlewares
 app.use(express.json());
@@ -50,10 +55,15 @@ app.use('/api/prescription', prescriptionRoutes);
 app.use('/api/notify', notificationRoutes);
 app.use('/webhook/n8n', webhookRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/vendor', vendorRoutes);
 app.use('/api/payment', paymentRoutes);
+<<<<<<< HEAD
 app.use('/api/voice', voiceRoutes);
 app.use('/api/vendor', vendorRoutes);
 app.use('/api/webhook', webhookRoutes);
+=======
+app.use('/api/stock-alert', stockAlertRoutes);
+>>>>>>> origin/AdminGayatri
 
 const port = process.env.PORT || 5000;
 //database connection – normalize URL (trim + strip quotes so .env parsing is robust)
@@ -106,7 +116,7 @@ const main = async () => {
         initCronJobs();
 
         server.listen(port, () => {
-            console.log("Server running on port", port);
+            console.log(`🚀 Server and Socket.IO running on port ${port}`);
         });
     } catch (err) {
         console.error("Critical: Database connection failed!");

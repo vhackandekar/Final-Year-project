@@ -75,4 +75,8 @@ export const prescriptionAPI = {
 
 
 
+export const stockAlertAPI = {
+  subscribe: (medicineId) => api.post('/stock-alert/subscribe', { medicineId }),
+};
+
 export default api;

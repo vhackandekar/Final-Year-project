@@ -349,6 +349,7 @@ const ChatPage = () => {
                 key={msg.id}
                 role={String(msg.role).toLowerCase()}
                 content={msg.content}
+                metadata={msg.metadata}
                 timestamp={msg.timestamp}
                 metadata={msg.metadata}
                 onAction={handleChatAction}
