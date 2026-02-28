@@ -32,7 +32,6 @@ export default function Settings() {
   const [notifs, setNotifs] = useState({
     lowStock: true,
     newOrders: true,
-    refillAlerts: true,
     deliveries: false,
     weeklyReport: true,
   });
@@ -212,7 +211,7 @@ export default function Settings() {
                 {[
                   ['lowStock', 'Low Stock Alerts', 'Get notified when medicines are running low'],
                   ['newOrders', 'New Orders', 'Receive alerts for new pharmacy orders'],
-                  ['refillAlerts', 'Refill Alerts', 'Patient refill reminders and notifications'],
+
                   ['deliveries', 'Delivery Updates', 'Track shipment and delivery status changes'],
                   ['weeklyReport', 'Weekly Reports', 'Get a weekly summary of pharmacy performance'],
                 ].map(([key, label, desc]) => (

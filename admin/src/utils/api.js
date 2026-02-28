@@ -46,8 +46,7 @@ export const getDashboardStats = () => api.get('/admin/dashboard');
 export const getAnalytics = () => api.get('/admin/analytics');
 export const getActivity = () => api.get('/admin/activity');
 export const getInventoryDetails = () => api.get('/admin/inventory');
-export const getRefillAlerts = () => api.get('/admin/refill-alerts');
-export const runRefillAnalysis = () => api.post('/admin/refill-trigger');
+
 
 // MEDICINES
 export const getMedicines = () => api.get('/medicine');
@@ -88,7 +87,6 @@ export const createCart = (userId) => api.post('/cart/create', { userId });
 export const addToCart = (data) => api.post('/cart/add', data);
 
 // WEBHOOK
-export const triggerRefillAlert = (data) => api.post('/webhook/refill-alert', data);
 export const triggerOrderWebhook = (data) => api.post('/webhook/order', data);
 
 // VENDORS
@@ -96,6 +94,14 @@ export const getVendors = () => api.get('/vendor');
 export const addVendor = (data) => api.post('/vendor/add', data);
 export const updateVendor = (id, data) => api.put(`/vendor/update/${id}`, data);
 export const deleteVendor = (id) => api.delete(`/vendor/${id}`);
+export const getPurchaseOrders = () => api.get('/vendor/purchase');
+export const createPurchaseOrder = (data) => api.post('/vendor/purchase/create', data);
+export const cancelPurchaseOrder = (id) => api.put(`/vendor/purchase/cancel/${id}`);
+export const receivePurchaseOrder = (id) => api.put(`/vendor/purchase/receive/${id}`);
+export const getAIRestockDraft = () => api.get('/vendor/ai-restock-draft');
+export const addMedicineToVendor = (id, medicineIds) => api.post(`/vendor/${id}/medicines`, { medicineIds });
+export const removeMedicineFromVendor = (id, medicineId) => api.delete(`/vendor/${id}/medicines/${medicineId}`);
+export const getVendorMedicines = (id) => api.get(`/vendor/${id}/medicines`);
 
 // REFILL REQUESTS
 export const getRefillRequests = () => api.get('/refill-request');

@@ -8,7 +8,7 @@ import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Inventory from './pages/Inventory';
 import Orders from './pages/Orders';
-import RefillAlerts from './pages/RefillAlerts';
+import AdminAIChat from './pages/AdminAIChat';
 import AgentChat from './pages/AgentChat';
 import ManageVendors from './pages/ManageVendors';
 import Settings from './pages/Settings';
@@ -51,7 +51,8 @@ function AppRoutes() {
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
       <Route path="/inventory" element={<ProtectedRoute><Inventory /></ProtectedRoute>} />
       <Route path="/orders" element={<ProtectedRoute><Orders /></ProtectedRoute>} />
-      <Route path="/refill-alerts" element={<ProtectedRoute><RefillAlerts /></ProtectedRoute>} />
+      <Route path="/ai-intelligence" element={<ProtectedRoute><AdminAIChat /></ProtectedRoute>} />
+
       <Route path="/agent-chat" element={<ProtectedRoute><AgentProvider><AgentChat /></AgentProvider></ProtectedRoute>} />
       <Route path="/manage-vendors" element={<ProtectedRoute><ManageVendors /></ProtectedRoute>} />
       <Route path="/prescriptions" element={<ProtectedRoute><Prescriptions /></ProtectedRoute>} />
@@ -61,33 +62,29 @@ function AppRoutes() {
   );
 }
 
-import { SocketProvider } from './context/SocketContext';
-
 export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <SocketProvider>
-          <BrowserRouter>
-            <AppRoutes />
-            <Toaster
-              position="top-right"
-              toastOptions={{
-                duration: 3000,
-                style: {
-                  background: 'var(--bg-card)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '10px',
-                  fontFamily: 'DM Sans, sans-serif',
-                  fontSize: '14px',
-                },
-                success: { iconTheme: { primary: '#22c55e', secondary: 'white' } },
-                error: { iconTheme: { primary: '#ef4444', secondary: 'white' } },
-              }}
-            />
-          </BrowserRouter>
-        </SocketProvider>
+        <BrowserRouter>
+          <AppRoutes />
+          <Toaster
+            position="top-right"
+            toastOptions={{
+              duration: 3000,
+              style: {
+                background: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border)',
+                borderRadius: '10px',
+                fontFamily: 'DM Sans, sans-serif',
+                fontSize: '14px',
+              },
+              success: { iconTheme: { primary: '#22c55e', secondary: 'white' } },
+              error: { iconTheme: { primary: '#ef4444', secondary: 'white' } },
+            }}
+          />
+        </BrowserRouter>
       </AuthProvider>
     </ThemeProvider>
   );

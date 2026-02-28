@@ -27,8 +27,9 @@ export default function RefillAlerts() {
         medicineName: a.medicineId?.name || 'Unknown',
         medicineId: a.medicineId?._id,
         stock: a.medicineId?.stock || 0,
-        status: (a.medicineId?.stock || 0) === 0 ? 'EMPTY' : 'LOW',
+        status: a.isOverdue ? 'OVERDUE' : (a.medicineId?.stock === 0 ? 'EMPTY' : 'LOW'),
         daysLeft: a.daysLeft,
+        isOverdue: a.isOverdue,
         customer: a.userId?.name || 'Anonymous',
         userId: a.userId?._id,
         notified: a.notified
@@ -192,11 +193,13 @@ export default function RefillAlerts() {
                 <div>
                   <div style={{
                     fontSize: 20, fontWeight: 800, fontFamily: 'Syne',
-                    color: alert.daysLeft <= 3 ? 'var(--accent-red)' : 'var(--accent-orange)'
+                    color: (alert.daysLeft <= 3 || alert.isOverdue) ? 'var(--accent-red)' : 'var(--accent-orange)'
                   }}>
-                    {alert.daysLeft} days
+                    {alert.isOverdue ? '0 days' : `${alert.daysLeft} days`}
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>until out of stock</div>
+                  <div style={{ fontSize: 12, color: alert.isOverdue ? 'var(--accent-red)' : 'var(--text-muted)', fontWeight: alert.isOverdue ? 700 : 400 }}>
+                    {alert.isOverdue ? '⚠️ OVERDUE' : 'until out of stock'}
+                  </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   {alert.notified ? (
@@ -214,7 +217,7 @@ export default function RefillAlerts() {
                 </div>
               </div>
 
-              {alert.daysLeft <= 3 && (
+              {(alert.daysLeft <= 3 || alert.isOverdue) && (
                 <div style={{
                   marginTop: 12, padding: '8px 12px',
                   background: 'rgba(239,68,68,0.08)', borderRadius: 8,
@@ -222,7 +225,10 @@ export default function RefillAlerts() {
                   display: 'flex', alignItems: 'center', gap: 6
                 }}>
                   <AlertTriangle size={14} />
-                  Urgent: Customer will run out in {alert.daysLeft} day{alert.daysLeft !== 1 ? 's' : ''}!
+                  {alert.isOverdue ?
+                    `Urgent: Patient is OUT OF MEDICINE! Predicted refill was ${alert.daysLeft} days ago.` :
+                    `Urgent: Customer will run out in ${alert.daysLeft} day${alert.daysLeft !== 1 ? 's' : ''}!`
+                  }
                 </div>
               )}
             </div>

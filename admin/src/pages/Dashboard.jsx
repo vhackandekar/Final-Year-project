@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid,
-  Tooltip, ResponsiveContainer, BarChart, Bar
+  Tooltip, ResponsiveContainer, BarChart, Bar,
+  PieChart, Pie, Cell, Legend
 } from 'recharts';
 import { getDashboardStats, getAllOrders, getMedicines } from '../utils/api';
 import { io } from 'socket.io-client';
@@ -16,14 +17,15 @@ import { useAuth } from '../context/AuthContext';
 
 
 const statusClass = (s) => {
+  const normalized = (s === 'Cancelled' || s === 'REJECTED') ? 'CANCELLED' : s;
   const m = {
     PENDING: 'confirmed',
-    REJECTED: 'rejected',
+    CANCELLED: 'rejected',
     PROCESSING: 'processing',
     SHIPPED: 'shipped',
     DELIVERED: 'delivered'
   };
-  return m[s] || 'pending';
+  return m[normalized] || 'pending';
 };
 
 const CustomTooltip = ({ active, payload, label }) => {
@@ -44,10 +46,14 @@ export default function Dashboard() {
   const { theme } = useTheme();
   const { token } = useAuth();
   const [stats, setStats] = useState(null);
-  const [orders, setOrders] = useState([]);
   const [lowStockMedicines, setLowStockMedicines] = useState([]);
   const [salesData, setSalesData] = useState([]);
+  const [categoryData, setCategoryData] = useState([]);
+  const [statusData, setStatusData] = useState([]);
+  const [monthlyProfitData, setMonthlyProfitData] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
   // Chart colors based on theme
   const chartColors = {
@@ -68,94 +74,133 @@ export default function Dashboard() {
   const currentChartColors = chartColors[theme];
 
 
-  useEffect(() => {
-    if (!token) {
-      console.warn('⚠️ Token not available yet, waiting...');
-      return;
-    }
 
-    const fetchDashboardData = async () => {
-      try {
-        setLoading(true);
-        console.log('🔄 Fetching dashboard data with token:', token?.slice(0, 20) + '...');
+  const fetchDashboardData = async (isRefresh = false) => {
+    try {
+      if (!isRefresh) setLoading(true);
+      const [statsRes, ordersRes, medicinesRes] = await Promise.all([
+        getDashboardStats(),
+        getAllOrders(),
+        getMedicines(),
+      ]);
 
-        const [statsRes, ordersRes, medicinesRes] = await Promise.all([
-          getDashboardStats(),
-          getAllOrders(),
-          getMedicines(),
-        ]);
+      setStats(statsRes.data);
+      const allOrders = ordersRes.data || [];
+      const medicines = medicinesRes.data || [];
+      setLowStockMedicines(medicines.filter(m => m.stock < 20));
 
-        console.log('✅ Dashboard data fetched successfully');
-        setStats(statsRes.data);
+      const weeklyMap = {};
+      const last7Days = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const dayName = d.toLocaleDateString('en-IN', { weekday: 'short' });
+        last7Days.push(dayName);
+        weeklyMap[dayName] = { day: dayName, sales: 0, orders: 0 };
+      }
 
-        const sortedOrders = ordersRes.data
-          ?.sort((a, b) => new Date(b.orderDate) - new Date(a.orderDate))
-          ?.slice(0, 6);
-
-        setOrders(sortedOrders || []);
-
-        const lowStock = medicinesRes.data.filter(m => m.stock < 20);
-        setLowStockMedicines(lowStock);
-
-        const weeklyMap = {};
-
-        ordersRes.data.forEach(order => {
-          const day = new Date(order.orderDate)
-            .toLocaleDateString('en-IN', { weekday: 'short' });
-
-          if (!weeklyMap[day]) {
-            weeklyMap[day] = { day, sales: 0, orders: 0 };
-          }
-
+      allOrders.forEach(order => {
+        const oDate = order.orderDate || order.createdAt;
+        if (!oDate) return;
+        const dateObj = new Date(oDate);
+        if (isNaN(dateObj.getTime())) return;
+        const day = dateObj.toLocaleDateString('en-IN', { weekday: 'short' });
+        if (weeklyMap[day]) {
           weeklyMap[day].sales += order.totalAmount || 0;
           weeklyMap[day].orders += 1;
-        });
+        }
+      });
+      setSalesData(last7Days.map(d => weeklyMap[d]));
 
-        setSalesData(Object.values(weeklyMap));
+      const catMap = {};
+      medicines.forEach(med => {
+        const cat = med.prescriptionRequired ? 'Prescription' : 'OTC';
+        catMap[cat] = (catMap[cat] || 0) + 1;
+      });
+      setCategoryData(Object.keys(catMap).map(name => ({ name, value: catMap[name] })));
 
-      } catch (error) {
-        console.error("Dashboard fetch error:", error);
-        toast.error("Failed to load dashboard data");
-      } finally {
-        setLoading(false);
+      const allowedStatuses = ['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'];
+      const statusMap = allowedStatuses.reduce((acc, status) => ({ ...acc, [status]: 0 }), {});
+
+      allOrders.forEach(order => {
+        let status = order.status || 'PENDING';
+        if (status === 'Cancelled' || status === 'REJECTED') status = 'CANCELLED';
+        if (allowedStatuses.includes(status)) {
+          statusMap[status]++;
+        }
+      });
+
+      const filteredStatusData = allowedStatuses
+        .filter(status => statusMap[status] > 0)
+        .map(name => ({ name, value: statusMap[name] }));
+
+      setStatusData(filteredStatusData);
+
+      const profitMonthlyMap = {};
+      const monthsToShow = [];
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date();
+        d.setMonth(d.getMonth() - i);
+        const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const monthDisplay = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+        monthsToShow.push(monthKey);
+        profitMonthlyMap[monthKey] = { month: monthDisplay, profit: 0 };
       }
-    };
 
-    fetchDashboardData();
-  }, [token]); // Re-run when token becomes available
+      allOrders.forEach(order => {
+        const date = new Date(order.orderDate || order.createdAt);
+        if (isNaN(date.getTime())) return;
+        const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+        if (profitMonthlyMap[monthKey]) {
+          order.items?.forEach(item => {
+            const price = item.medicineId?.price || 0;
+            const cost = item.medicineId?.costPrice || 0;
+            profitMonthlyMap[monthKey].profit += (price - cost) * (item.quantity || 0);
+          });
+        }
+      });
+      setMonthlyProfitData(monthsToShow.map(key => profitMonthlyMap[key]));
 
-  // Socket: refresh dashboard when orders change elsewhere
+      const activeOrders = allOrders.filter(o => o.status !== 'Cancelled' && o.status !== 'REJECTED');
+      const revenue = activeOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+      const profit = activeOrders.reduce((sum, order) => {
+        return sum + (order.items?.reduce((pSum, item) => {
+          const price = item.medicineId?.price || 0;
+          const cost = item.medicineId?.costPrice || 0;
+          return pSum + ((price - cost) * (item.quantity || 0));
+        }, 0) || 0);
+      }, 0);
+      setStats(prev => ({ ...prev, totalSales: revenue, totalProfit: profit }));
+    } catch (error) {
+      console.error("Dashboard fetch error:", error);
+    } finally {
+      if (!isRefresh) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token) fetchDashboardData();
+  }, [token]);
+
+
+  // Socket: refresh dashboard charts in real-time
   useEffect(() => {
     const socket = io(import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000');
     socket.emit('join', { role: 'ADMIN' });
 
-    const refresh = async () => {
-      try {
-        const [statsRes, ordersRes, medicinesRes] = await Promise.all([
-          getDashboardStats(),
-          getAllOrders(),
-          getMedicines(),
-        ]);
-        setStats(statsRes.data);
-        const sortedOrders = ordersRes.data
-          ?.sort((a, b) => new Date(b.orderDate) - new Date(a.orderDate))
-          ?.slice(0, 6);
-        setOrders(sortedOrders || []);
-        const lowStock = medicinesRes.data.filter(m => m.stock < 20);
-        setLowStockMedicines(lowStock);
-      } catch (err) {
-        console.error('Socket refresh failed', err);
-      }
-    };
+    const refresh = () => fetchDashboardData(true);
 
     socket.on('order_created', refresh);
     socket.on('order_updated_admin', refresh);
     socket.on('order_updated', refresh);
     socket.on('stock_alert', refresh);
-    socket.on('refill_alert_admin', refresh);
 
     return () => { socket.disconnect(); };
   }, []);
+
+  const totalSales = stats?.totalSales || 0;
+  const totalProfit = stats?.totalProfit || 0;
+  const profitMargin = totalSales > 0 ? ((totalProfit / totalSales) * 100).toFixed(1) : 0;
 
   if (loading) return (
     <div className="loading-state">
@@ -163,6 +208,12 @@ export default function Dashboard() {
       <p>Loading dashboard...</p>
     </div>
   );
+
+  const quickActions = [
+    { label: 'Add Medicine', icon: '💊', link: '/inventory' },
+    { label: 'View Orders', icon: '📦', link: '/orders' },
+    { label: 'AI Admin Chat', icon: '🤖', link: '/ai-intelligence' },
+  ];
 
   return (
     <div>
@@ -178,8 +229,24 @@ export default function Dashboard() {
           <div className="stat-card-header">
             <div className="stat-icon green"><IndianRupee size={20} /></div>
           </div>
-          <div className="stat-value">₹{(stats?.totalRevenue || 0).toLocaleString()}</div>
-          <div className="stat-label">Total Sales</div>
+          <div className="stat-value">₹{totalSales.toLocaleString()}</div>
+          <div className="stat-label">Total Revenue</div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-card-header">
+            <div className="stat-icon purple"><TrendingUp size={20} /></div>
+          </div>
+          <div className="stat-value">₹{totalProfit.toLocaleString()}</div>
+          <div className="stat-label">Net Profit (Est.)</div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-card-header">
+            <div className="stat-icon blue"><span>%</span></div>
+          </div>
+          <div className="stat-value">{profitMargin}%</div>
+          <div className="stat-label">Avg. Margin</div>
         </div>
 
         <div className="stat-card">
@@ -203,21 +270,21 @@ export default function Dashboard() {
             <div className="stat-icon purple"><Truck size={20} /></div>
           </div>
           <div className="stat-value">
-            {stats?.shippedCount ?? orders.filter(o => o.status === "SHIPPED").length}
+            {stats?.shippedCount ?? 0}
           </div>
-          <div className="stat-label">Active Shipments (Shipped)</div>
+          <div className="stat-label">Active Shipments</div>
         </div>
       </div >
 
       <div className="content-grid">
 
         {/* Chart */}
-        <div className="card">
+        <div className="card" style={{ gridColumn: '1 / span 2' }}>
           <div className="card-header">
             <h3><TrendingUp size={16} /> Weekly Revenue</h3>
           </div>
-          <div className="chart-container">
-            <ResponsiveContainer width="100%" height={200}>
+          <div className="chart-container" style={{ height: '300px' }}>
+            <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={salesData}>
                 <CartesianGrid strokeDasharray="3 3" stroke={currentChartColors.grid} />
                 <XAxis
@@ -244,55 +311,110 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Recent Orders */}
-        <div className="card">
-          <div className="card-header">
-            <h3><ShoppingCart size={16} /> Recent Orders</h3>
-            <Link to="/orders" className="btn btn-secondary btn-sm">View All Orders</Link>
-          </div>
-          <div className="card-body">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Order ID</th>
-                  <th>Customer</th>
-                  <th>Items</th>
-                  <th>Total</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.map((order, i) => (
-                  <tr key={order._id || i}>
-                    <td>#{order._id?.slice(-6).toUpperCase()}</td>
-                    <td>{order.userId?.name || "Unknown User"}</td>
-                    <td>{order.items?.length || 1}</td>
-                    <td>₹{order.totalAmount?.toLocaleString()}</td>
-                    <td>
-                      <span className={`status-badge ${statusClass(order.status)}`}>
-                        {order.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        {/* NEW Visual Reports Grid - Grouping all 4 analytical charts */}
+        <div className="analytics-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '20px', gridColumn: '1 / span 2', marginBottom: '20px' }}>
 
-        {/* Refill Section */}
-        <div className="card">
-          <div className="card-header">
-            <h3><Bell size={16} /> Refill Needed ({lowStockMedicines.length})</h3>
+          {/* Chart 1: Inventory Distribution */}
+          <div className="card">
+            <div className="card-header">
+              <h3>Inventory Distribution</h3>
+            </div>
+            <div className="chart-container" style={{ height: '300px', padding: '10px' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={categoryData}
+                    cx="50%"
+                    cy="45%"
+                    innerRadius={70}
+                    outerRadius={95}
+                    paddingAngle={5}
+                    dataKey="value"
+                  >
+                    {categoryData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '8px' }}
+                    itemStyle={{ color: 'var(--text-primary)' }}
+                  />
+                  <Legend verticalAlign="bottom" height={36} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-          <div className="card-body">
-            {lowStockMedicines.map((item, i) => (
-              <div className="refill-item" key={i}>
-                <h4>{item.name}</h4>
-                <div>Stock: {item.stock}</div>
-              </div>
-            ))}
+
+          {/* Chart 2: Order Status Breakdown */}
+          <div className="card">
+            <div className="card-header">
+              <h3>Order Status Breakdown</h3>
+            </div>
+            <div className="chart-container" style={{ height: '300px', padding: '10px' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={statusData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={currentChartColors.grid} vertical={false} />
+                  <XAxis
+                    dataKey="name"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: currentChartColors.text, fontSize: 11 }}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: currentChartColors.text, fontSize: 11 }}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(255,255,255,0.05)' }}
+                    contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '8px' }}
+                  />
+                  <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                    {statusData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
+
+          {/* Chart 3: Monthly Profit Trend (Full Width) */}
+          <div className="card" style={{ gridColumn: 'span 2' }}>
+            <div className="card-header">
+              <h3>Monthly Profit Trend</h3>
+            </div>
+            <div className="chart-container" style={{ height: '300px', padding: '10px' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={monthlyProfitData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={currentChartColors.grid} vertical={false} />
+                  <XAxis
+                    dataKey="month"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: currentChartColors.text, fontSize: 11 }}
+                  />
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: currentChartColors.text, fontSize: 11 }}
+                  />
+                  <Tooltip
+                    contentStyle={{ background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '8px' }}
+                    formatter={(value) => [`₹${value.toLocaleString()}`, 'Profit']}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="profit"
+                    stroke="#10b981"
+                    fillOpacity={0.3}
+                    fill="#10b981"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
         </div>
 
       </div>

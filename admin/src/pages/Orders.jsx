@@ -15,9 +15,14 @@ const mockOrders = [
   { _id: '6', id: 'ORD-8897', userId: { name: 'Raj Patel' }, items: [{ medicineId: { name: 'Amoxicillin' }, quantity: 2 }], totalAmount: 17000, status: 'REJECTED', orderDate: new Date('2024-01-15') },
 ];
 
-const ORDER_STATUSES = ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REJECTED'];
+const ORDER_STATUSES = ['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'];
 
-const statusClass = (s) => s?.toLowerCase().replace('_', '_') || 'pending';
+const normalizeStatus = (s) => (s === 'Cancelled' || s === 'REJECTED') ? 'REJECTED' : s;
+
+const statusClass = (s) => {
+  const normalized = normalizeStatus(s);
+  return normalized?.toLowerCase().replace('_', '_') || 'pending';
+};
 
 export default function Orders() {
   const [orders, setOrders] = useState([]);
@@ -71,10 +76,7 @@ export default function Orders() {
       });
     });
 
-    socket.on('refill_alert_admin', (notification) => {
-      // Keep admin refreshed: refetch polling data to update stats
-      refetch && refetch();
-    });
+
 
     return () => { socket.disconnect(); };
   }, [refetch]);
@@ -97,8 +99,7 @@ export default function Orders() {
     const name = o.userId?.name || '';
     const matchSearch = name.toLowerCase().includes(search.toLowerCase()) ||
       (o.id || '').toLowerCase().includes(search.toLowerCase());
-    const orderStatus = normalizeStatus(o.status);
-    const matchStatus = statusFilter === 'all' || orderStatus === statusFilter;
+    const matchStatus = statusFilter === 'all' || normalizeStatus(o.status) === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -127,7 +128,7 @@ export default function Orders() {
               onClick={() => setStatusFilter(s === 'All' ? 'all' : s)}
             >
               <div className="stat-value" style={{ fontSize: 22 }}>
-                {count}
+                {s === 'All' ? orders.length : orders.filter(o => normalizeStatus(o.status) === s).length}
               </div>
               <div className="stat-label">{label}</div>
             </div>
@@ -180,7 +181,7 @@ export default function Orders() {
                       {new Date(order.orderDate).toLocaleDateString('en-IN')}
                     </td>
                     <td>
-                      <span className={`status-badge ${statusClass(order.status)}`}>{order.status}</span>
+                      <span className={`status-badge ${statusClass(order.status)}`}>{normalizeStatus(order.status)}</span>
                     </td>
                     <td>
                       <select
@@ -188,7 +189,7 @@ export default function Orders() {
                         style={{ padding: '5px 8px', fontSize: 12 }}
                         value={normalizeStatus(order.status)}
                         onChange={e => handleStatusUpdate(order._id, e.target.value)}
-                        disabled={updatingId === order._id}
+                        disabled={updatingId === order._id || order.status === 'Cancelled'}
                       >
                         {ORDER_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                       </select>
@@ -230,7 +231,7 @@ export default function Orders() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
               {[
                 ['Customer', selected.userId?.name || 'Unknown'],
-                ['Status', selected.status],
+                ['Status', normalizeStatus(selected.status)],
                 ['Order Date', new Date(selected.orderDate).toLocaleDateString('en-IN')],
                 ['Total Amount', `₹${selected.totalAmount?.toLocaleString()}`],
               ].map(([label, val]) => (
@@ -259,6 +260,7 @@ export default function Orders() {
                 className="filter-select"
                 value={normalizeStatus(selected.status)}
                 onChange={e => handleStatusUpdate(selected._id, e.target.value)}
+                disabled={selected.status === 'Cancelled'}
               >
                 {ORDER_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
