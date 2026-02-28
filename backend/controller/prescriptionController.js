@@ -85,7 +85,7 @@ exports.getUserPrescriptions = async (req, res) => {
  */
 exports.uploadPrescription = async (req, res) => {
     try {
-        const { userId, medicineId } = req.body;
+        const { userId, medicineId, issuedBy, validTill } = req.body;
         if (!userId || !medicineId || !req.file) {
             return res.status(400).json({ error: 'Missing required fields or file' });
         }
@@ -100,7 +100,9 @@ exports.uploadPrescription = async (req, res) => {
             userId,
             medicineId,
             imageUrl: `/uploads/${req.file.filename}`,
-            status: 'UPLOADED'
+            status: 'UPLOADED',
+            issuedBy: issuedBy || 'Pending Extraction',
+            validTill: validTill ? new Date(validTill) : undefined
         });
 
         await prescription.save();
@@ -132,15 +134,14 @@ async function processOCRTask(id, filePath) {
 
         presc.extractedData = {
             confidence: result.confidence,
-            handwritingClarity: result.handwritingClarity,
             detectedMedicines: result.detectedMedicines,
-            patientName: result.patientName,
-            doctorName: result.doctorName,
-            hospitalAddress: result.hospitalAddress,
-            hospitalMobile: result.hospitalMobile,
-            issuedDate: result.issuedDate,
-            dosage: result.dosage,
-            validationNotes: result.validationNotes,
+            patientName: result.extractedData.patientName || 'Unknown',
+            doctorName: result.extractedData.doctorName,
+            hospitalAddress: result.extractedData.address,
+            issuedDate: result.extractedData.date,
+            dosage: result.extractedData.dosage,
+            rawText: result.extractedData.rawText,
+            validationNotes: result.reasons.join(' '),
             medicineValidation: medicineValidation // Store validation result
         };
 

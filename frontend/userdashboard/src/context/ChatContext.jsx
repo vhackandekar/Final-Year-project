@@ -8,47 +8,10 @@ const ChatContext = createContext();
 
 export const useChat = () => useContext(ChatContext);
 
-import { useSocket } from './SocketContext';
-
 export const ChatProvider = ({ children }) => {
   const { user } = useAuth();
   const { fetchCart, fetchOrders, fetchNotifications } = useOrders();
   const { language } = useTheme();
-  const socket = useSocket();
-
-  useEffect(() => {
-    if (socket) {
-      socket.on('prescription_updated', (updated) => {
-        const aiMsg = {
-          id: Date.now() + Math.random(),
-          role: 'ai',
-          content: `🔔 UPDATE: Your prescription for ${updated.medicineId?.name || 'Medication'} has been processed. Current status: **${updated.status}**. ${updated.extractedData?.validationNotes ? '\n\nNotes: ' + updated.extractedData.validationNotes : ''}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-        addMessageToActive(aiMsg, true);
-        fetchCart();
-        fetchOrders();
-        fetchNotifications();
-      });
-
-      socket.on('notification', (notif) => {
-        if (notif.type === 'prescription') {
-          const aiMsg = {
-            id: Date.now() + Math.random(),
-            role: 'ai',
-            content: `📬 INFO: ${notif.message}`,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          };
-          addMessageToActive(aiMsg, true);
-        }
-      });
-
-      return () => {
-        socket.off('prescription_updated');
-        socket.off('notification');
-      };
-    }
-  }, [socket]);
 
   // Storage keys
   const HISTORY_KEY = user ? `chat-history-${user.id}` : null;
@@ -135,40 +98,49 @@ export const ChatProvider = ({ children }) => {
     }
   }, [currentMessages, currentSessionId]);
 
-  const addMessageToActive = async (msg, skipChatTrigger = false) => {
+  const addMessageToActive = async (msg) => {
     // Atomic update with duplicate check
     setCurrentMessages(prev => {
       if (prev.some(m => m.id === msg.id)) return prev;
       return [...prev, msg];
     });
 
-    if (msg.role === 'user' && !skipChatTrigger) {
+    if (msg.role === 'user') {
       setIsTyping(true);
       try {
-        // Send history as an array of message objects {role, content}
-        const historyData = currentMessages.map(m => ({
-          role: m.role,
-          content: m.content
-        }));
+        let aiResponse;
 
-        console.log(`[AI_REQUEST] Sending message in language: ${language}`);
-        const { data } = await api.post('/agent/chat', {
-          userMessage: msg.content,
-          userHistory: historyData,
-          preferredLanguage: language
-        });
+        // --- SPECIAL HANDLING: System Messages (e.g., PAYMENT_SUCCESSFUL) ---
+        if (msg.content.startsWith('[SYSTEM:')) {
+          const actionType = msg.content.match(/\[SYSTEM: (.*?)\]/)?.[1] || "SYSTEM_ACTION";
+          const { data } = await api.post('/agent/action-confirm', {
+            actionType,
+            actionData: msg.metadata || {},
+            sessionId: currentSessionId
+          });
+          aiResponse = data.agentResponse;
+        } else {
+          // Standard chat flow
+          const historyData = currentMessages.map(m => ({ role: m.role, content: m.content }));
+          const { data } = await api.post('/agent/chat', {
+            userMessage: msg.content,
+            userHistory: historyData,
+            sessionId: currentSessionId,
+            userLanguage: language || "English"
+          });
+          aiResponse = data.agentResponse;
+        }
 
         const aiMsg = {
           id: Date.now() + Math.random(),
           role: 'ai',
-          content: data.agentResponse.answer || data.agentResponse.response_message,
-          metadata: data.agentResponse,
+          content: aiResponse.answer || aiResponse.response_message,
+          metadata: aiResponse,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         };
+        addMessageToActive(aiMsg);
 
-        addMessageToActive(aiMsg, true); // Don't trigger AI for AI responses
-
-        // Refresh Cart, Orders, and Notifications if the AI performed an action
+        // Global refreshes
         fetchCart();
         fetchOrders();
         fetchNotifications();
@@ -177,65 +149,12 @@ export const ChatProvider = ({ children }) => {
         addMessageToActive({
           id: Date.now() + 1000,
           role: 'ai',
-          content: "I'm sorry, I'm having trouble connecting to my knowledge base. Please ensure your AI API keys (Groq/Gemini) are valid and your server is running.",
+          content: "I'm sorry, I'm having trouble connecting to my internal core. Please try again in a moment.",
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }, true);
+        });
       } finally {
         setIsTyping(false);
       }
-    }
-  };
-
-  const uploadFile = async (file) => {
-    const formData = new FormData();
-    formData.append('prescription', file);
-
-    // Add current history for context-aware medicine recognition
-    const historyData = currentMessages.map(m => ({
-      role: m.role,
-      content: m.content
-    }));
-    formData.append('userHistory', JSON.stringify(historyData));
-    formData.append('preferredLanguage', language);
-
-    const userMsg = {
-      id: Date.now(),
-      role: 'user',
-      content: `[Uploaded Image: ${file.name}]`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-
-    addMessageToActive(userMsg, true); // Skip normal chat trigger for uploads
-    setIsTyping(true);
-
-    try {
-      const { data } = await api.post('/agent/chat/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-
-      const aiMsg = {
-        id: Date.now() + Math.random(),
-        role: 'ai',
-        content: data.agentResponse.answer,
-        metadata: data.agentResponse,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-
-      addMessageToActive(aiMsg);
-      fetchCart();
-      fetchOrders();
-      fetchNotifications();
-    } catch (error) {
-      console.error("File upload error:", error);
-      const errorMsg = error.response?.data?.message || error.response?.data?.error || "I encountered an error while processing your document. Please try a smaller file (Max 15MB).";
-      addMessageToActive({
-        id: Date.now() + 1000,
-        role: 'ai',
-        content: `I'm sorry, I couldn't process that: ${errorMsg}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      });
-    } finally {
-      setIsTyping(false);
     }
   };
 
@@ -278,7 +197,6 @@ export const ChatProvider = ({ children }) => {
       loadSession,
       deleteSession,
       clearAllHistory,
-      uploadFile,
       isTyping
     }}>
       {children}

@@ -1,22 +1,28 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { KeyRound, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { KeyRound, CheckCircle2, ArrowLeft, AlertCircle } from 'lucide-react';
+import { authAPI } from '../services/api';
 
 const ForgotPassword = () => {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    // Simulate API call
-    setTimeout(() => {
-      setIsLoading(false);
+    setError('');
+    try {
+      await authAPI.forgotPassword(email);
       setIsSubmitted(true);
-    }, 1500);
+    } catch (err) {
+      setError(err.response?.data?.error || "Failed to send reset link. Try again.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -25,7 +31,7 @@ const ForgotPassword = () => {
       <div className="absolute top-[-10%] left-[-10%] w-[400px] h-[400px] bg-purple-900/10 blur-[100px] rounded-full"></div>
       <div className="absolute bottom-[-10%] right-[-10%] w-[400px] h-[400px] bg-purple-900/10 blur-[100px] rounded-full"></div>
 
-      <motion.div 
+      <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.6 }}
@@ -44,13 +50,24 @@ const ForgotPassword = () => {
         </div>
 
         <AnimatePresence mode="wait">
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              className="bg-rose-500/10 border border-rose-500/30 p-3 rounded-xl flex items-center space-x-2 text-rose-400 text-xs font-bold"
+            >
+              <AlertCircle size={14} />
+              <p>{error}</p>
+            </motion.div>
+          )}
+
           {!isSubmitted ? (
-            <motion.form 
+            <motion.form
               key="form"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onSubmit={handleSubmit} 
+              onSubmit={handleSubmit}
               className="space-y-5"
             >
               <div className="space-y-1.5">
@@ -75,7 +92,7 @@ const ForgotPassword = () => {
               </button>
             </motion.form>
           ) : (
-            <motion.div 
+            <motion.div
               key="success"
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -89,7 +106,7 @@ const ForgotPassword = () => {
           )}
         </AnimatePresence>
 
-        <button 
+        <button
           onClick={() => navigate('/')}
           className="w-full flex items-center justify-center space-x-2 text-xs text-purple-300/40 hover:text-purple-300 transition-colors pt-2 group"
         >

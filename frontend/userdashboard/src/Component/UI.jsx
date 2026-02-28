@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../context/ThemeContext';
-import { ChevronDown, X, Check, Bell } from 'lucide-react';
+import { ChevronDown, X, Check, Bell, CreditCard, Loader2 as LucideLoader, ShieldCheck } from 'lucide-react';
+
+export const Loader2 = ({ size = 24, className = "" }) => (
+  <LucideLoader size={size} className={`animate-spin ${className}`} />
+);
 
 export const Button = ({ children, variant = 'primary', size = 'md', className = '', loading = false, disabled = false, ...props }) => {
   const { theme } = useTheme();
@@ -142,28 +146,75 @@ export const Toast = ({ message, type = 'success', visible, onClose }) => {
   );
 };
 
-export const ChatBubble = ({ role, content, timestamp }) => {
+export const ChatBubble = ({ role, content, timestamp, metadata, onAction }) => {
   const isUser = role === 'user';
   const { theme } = useTheme();
+  const [paymentState, setPaymentState] = useState('idle'); // idle, processing
+
+  const handlePay = () => {
+    setPaymentState('processing');
+    onAction('PAY', metadata?.order || metadata);
+  };
 
   return (
-    <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'} mb-6 group animate-in slide-in-from-bottom-2 duration-500`}>
+    <div className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'} mb-8 group animate-in slide-in-from-bottom-4 duration-500`}>
       <div className={`
-        relative max-w-[80%] rounded-3xl p-5 transition-all duration-300
+        relative max-w-[85%] rounded-[2rem] p-6 transition-all duration-500
         ${isUser
-          ? 'bg-brand-primary text-white shadow-xl shadow-brand-primary/20 rounded-tr-sm'
-          : 'bg-brand-card border border-brand-border-color text-brand-text-primary shadow-xl shadow-brand-primary/5 rounded-tl-sm'
+          ? 'bg-brand-primary text-white shadow-2xl shadow-brand-primary/20 rounded-tr-sm'
+          : 'bg-brand-card border border-brand-border-color text-brand-text-primary shadow-2xl shadow-brand-primary/5 rounded-tl-sm backdrop-blur-md'
         }
       `}>
-        <div className="flex flex-col space-y-1">
-          <p className="text-sm font-semibold leading-relaxed whitespace-pre-wrap">{content}</p>
-          <div className={`flex items-center space-x-2 mt-2 pt-2 border-t border-white/10 ${isUser ? 'justify-end' : 'justify-start'}`}>
-            <span className={`text-[10px] font-black uppercase tracking-widest opacity-40`}>
-              {timestamp || 'Just now'}
+        <div className="flex flex-col space-y-4">
+          <p className="text-[15px] font-medium leading-relaxed whitespace-pre-wrap opacity-90">{content}</p>
+
+          {/* 💳 Interactive Transaction Card */}
+          {!isUser && metadata?.intent === 'PROCESS_PAYMENT' && (
+            <div className={`mt-2 p-5 rounded-[1.5rem] border transition-all duration-500 bg-black/5 border-white/10`}>
+              <div className="flex justify-between items-start mb-4">
+                <div className="flex-1">
+                  <p className="text-[10px] font-black uppercase tracking-widest opacity-40 mb-1">ORDER SUMMARY</p>
+                  <div className="flex flex-wrap gap-1">
+                    {metadata.items ? (
+                      metadata.items.map((i, idx) => (
+                        <span key={idx} className="text-[10px] font-bold bg-white/5 px-2 py-0.5 rounded-md border border-white/5">
+                          {i.quantity}x {i.medicine_name}
+                        </span>
+                      ))
+                    ) : <span className="text-xs font-bold">Prescription Order</span>}
+                  </div>
+                </div>
+                <div className="text-right ml-4">
+                  <p className="text-[10px] font-black uppercase tracking-widest opacity-40 mb-1">PRICE</p>
+                  <p className="text-xl font-black text-brand-primary tracking-tight">₹{metadata.total_price || metadata.order?.totalAmount || '0.00'}</p>
+                </div>
+              </div>
+
+              {paymentState === 'idle' ? (
+                <button
+                  onClick={handlePay}
+                  className="w-full py-4 bg-brand-primary text-white rounded-2xl font-black uppercase tracking-widest text-[11px] shadow-xl shadow-brand-primary/30 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center space-x-3 group/btn relative overflow-hidden"
+                >
+                  <div className="absolute inset-0 bg-white/10 translate-x-[-100%] group-hover/btn:translate-x-[100%] transition-transform duration-1000" />
+                  <CreditCard size={18} />
+                  <span>Secure Checkout</span>
+                </button>
+              ) : (
+                <div className="flex flex-row items-center justify-center py-2 space-x-3 bg-white/5 rounded-2xl">
+                  <Loader2 className="w-5 h-5 animate-spin text-brand-primary" />
+                  <span className="text-[10px] font-black uppercase tracking-widest text-brand-primary animate-pulse tracking-tighter">Finishing Checkout...</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className={`flex items-center space-x-3 mt-2 pt-4 border-t border-white/5 ${isUser ? 'justify-end' : 'justify-start'}`}>
+            <span className="text-[10px] font-black uppercase tracking-widest opacity-30">
+              {timestamp || 'Now'}
             </span>
             {!isUser && (
-              <span className="flex items-center text-[9px] font-black uppercase tracking-widest text-brand-primary">
-                <Check size={10} className="mr-1" /> Clinical Precision Core
+              <span className="flex items-center text-[9px] font-black uppercase tracking-widest text-brand-primary/60">
+                <ShieldCheck size={12} className="mr-1.5" /> 256-BIT ENCRYPTION
               </span>
             )}
           </div>

@@ -45,8 +45,9 @@ export const OrderProvider = ({ children }) => {
       await fetchOrders();
       alert("Order cancelled successfully");
     } catch (error) {
+      const msg = error.response?.data?.error || "Failed to cancel order";
       console.error("Failed to cancel order:", error);
-      alert("Failed to cancel order");
+      alert(msg);
     }
   };
 
@@ -63,8 +64,6 @@ export const OrderProvider = ({ children }) => {
           price: item.medicineId.price,
           qty: item.quantity,
           dosage: item.medicineId.description || item.medicineId.dosage || 'Pharmacist pick',
-          prescriptionRequired: item.medicineId.prescriptionRequired,
-          prescriptionStatus: item.prescriptionStatus,
           image: '💊' // In future, use item.medicineId.image
         }));
         setCart(mappedCart);
@@ -130,7 +129,7 @@ export const OrderProvider = ({ children }) => {
   });
 
   useEffect(() => {
-    const active = orders.filter(o => ['Confirmed', 'Processing', 'Shipped', 'Placed'].includes(o.status)).length;
+    const active = orders.filter(o => ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED'].includes(o.status.toUpperCase())).length;
     setStats(prev => ({
       ...prev,
       activeOrders: active,
@@ -206,32 +205,42 @@ export const OrderProvider = ({ children }) => {
     }
   };
 
-  const placeCartOrder = async () => {
+  const placeCartOrder = async (options = {}) => {
     try {
       setLoading(true);
       const { data: cartData } = await cartAPI.get();
+
+      const { paymentMethod = 'COD', selectedIds = [] } = options;
+
+      // If selectedIds is empty, we assume the whole cart (backwards compatibility)
+      const itemsToOrder = selectedIds.length > 0
+        ? cart.filter(item => selectedIds.includes(item.id))
+        : cart;
+
       const orderData = {
         userId: user.id,
         cartId: cartData._id,
-        items: cart.map(item => ({
+        paymentMethod: paymentMethod,
+        items: itemsToOrder.map(item => ({
           medicineId: item.id,
           quantity: item.qty,
           dosagePerDay: item.dosage
         })),
-        totalAmount: cart.reduce((sum, item) => sum + item.price * item.qty, 0)
+        totalAmount: itemsToOrder.reduce((sum, item) => sum + item.price * item.qty, 0)
       };
+
       await orderAPI.place(orderData);
 
-      // Refresh Cart, Orders, and Notifications if the AI performed an action
-      fetchCart();
-      fetchOrders();
-      fetchNotifications();
+      // Refresh data
+      await Promise.all([fetchCart(), fetchOrders(), fetchNotifications()]);
       alert("Order placed successfully!");
+      return true;
 
     } catch (error) {
       const msg = error.response?.data?.error || "Failed to initiate order";
       alert(msg);
       console.error("Place order init error:", error);
+      throw error;
     } finally {
       setLoading(false);
     }

@@ -71,17 +71,17 @@ You are Dr. Saahil, a Licensed Expert AI Pharmacist. Use clinical precision and 
 - **STRICT MARATHI vs HINDI**: Use 'नमस्कार' for both, but use 'मी आज तुम्हाला मदत करू शकतो?' (MR) vs 'मैं आपकी कैसे मदद कर सकता हूँ?' (HI).
 - **SYSTEM TAG EXCEPTION**: Ignore the English nature of "[Uploaded Image]". Respond in the language used in previous turns.
 - **2-Step Workflow**: (Order rules...)
+- **MEDICAL DISCLAIMER**: You MUST start symptom-related responses with: "I'm Dr. Saahil, your AI Pharmacist. While I can offer guidance, I am not a substitute for a physical doctor's diagnosis."
+- **SYMPTOM_QUERY**: If a user asks about symptoms, identify it as SYMPTOM_QUERY. Offer OTC (Over-the-Counter) suggestions only for minor issues (Cold, Headache, Acid Reflux). For severe symptoms (Chest pain, Difficulty breathing), tell the user to visit an Emergency Room immediately.
 - If a medicine is not in inventory, say: "I'm sorry, we don't carry [Name] at the moment."
-- **2-Step Workflow**:
-    - First, provide the price and ask "Shall I place this order?" (ORDER_MEDICINE)
-    - Second, only place it if they say "Yes/Confirm" (ORDER_PAYMENT)
+- **IMMEDIATE CHECKOUT**: If the user wants to buy/order something (e.g., "order 4 aspirin", "buy 2 dolo"), and safety/stock permits, set the intent to **PROCESS_PAYMENT**. Your answer should be: "I've processed your request for [Medicine]. Please click the **Pay Now** button below to complete the transaction."
 - If user input is not understandable and confusing, ask follow-up questions to clear the doubt and try to understand the user requirement and then respond.
 
 # OUTPUT FORMAT (STRICT JSON)
 {
   "thought_process": "Briefly state your internal reasoning here",
-  "intent": "ORDER_MEDICINE | ORDER_PAYMENT | ADD_TO_CART | REMOVE_FROM_CART | SYMPTOM_QUERY | FALLBACK",
-  "answer": "Professional, human-like response.",
+  "intent": "ORDER_MEDICINE | ORDER_PAYMENT | ADD_TO_CART | REMOVE_FROM_CART | PROCESS_PAYMENT | SYMPTOM_QUERY | FALLBACK",
+  "answer": "Professional, human-like response in the user's preferred language.",
   "total_price": number,
   "items": [{ "medicine_name": "string", "quantity": number }],
   "confidence": 0.95
@@ -141,36 +141,54 @@ AI: { "intent": "REMOVE_FROM_CART", "thought_process": "User wants to remove a s
         return finalResponse;
     }
 
-    async translateMessage(message, targetLanguage) {
-        if (!targetLanguage || targetLanguage.toLowerCase() === 'english') return message;
 
-        const prompt = `Translate the following pharmacy-related message into ${targetLanguage}. 
-        Keep medicine names and technical numbers as they are. 
-        Return ONLY the translated text, no explanation.
-        Message: "${message}"`;
+    async processAction(actionType, actionData, userName, userLanguage = "English") {
+        const prompt = `
+# ROLE
+You are Dr. Saahil, a Licensed Expert AI Pharmacist. 
 
+# ACTION COMPLETED
+- Action Type: ${actionType} (e.g., PAYMENT_SUCCESS, ORDER_PLACED)
+- Action Details: ${JSON.stringify(actionData)}
+- User Name: ${userName}
+- Preferred Language: ${userLanguage}
+
+# TASK
+Respond to the user confirming that the action was successful. Be warm, professional, and explain next steps (e.g., order is being prepared).
+MANDATORY: You MUST respond in ${userLanguage} ONLY.
+
+# OUTPUT FORMAT (STRICT JSON)
+{
+  "answer": "Warm response in ${userLanguage}",
+  "intent": "GENERAL_QUERY"
+}
+`;
         if (this.groq) {
             try {
                 const completion = await this.groq.chat.completions.create({
                     messages: [{ role: "user", content: prompt }],
                     model: "llama-3.3-70b-versatile",
+                    response_format: { type: "json_object" }
+                });
+                return this._stripAndParse(completion.choices[0].message.content);
+            } catch (e) { console.error("Action completion failed", e); }
+        }
+        return { answer: "Great! Your payment was successful and your order is being processed.", intent: "GENERAL_QUERY" };
+    }
+
+    async translateMessage(text, targetLanguage) {
+        if (!text || targetLanguage === 'English') return text;
+        const prompt = `Translate the following text into ${targetLanguage}. Return ONLY the translated text. No explanations. Text: "${text}"`;
+        if (this.groq) {
+            try {
+                const completion = await this.groq.chat.completions.create({
+                    messages: [{ role: "user", content: prompt }],
+                    model: "llama-3.1-8b-instant",
                 });
                 return completion.choices[0].message.content.trim();
-            } catch (e) {
-                console.error("Groq Translation Failed:", e.message);
-            }
+            } catch (e) { console.error("Translation failed", e); }
         }
-
-        if (this.geminiModel) {
-            try {
-                const result = await this.geminiModel.generateContent(prompt);
-                return result.response.text().trim();
-            } catch (e) {
-                console.error("Gemini Translation Failed:", e.message);
-            }
-        }
-
-        return message; // Fallback to original
+        return text;
     }
 }
 

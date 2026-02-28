@@ -26,6 +26,9 @@ export const authAPI = {
   register: (userData) => api.post('/auth/register', userData),
   getProfile: () => api.get('/auth/profile'),
   updateProfile: (profileData) => api.put('/auth/profile', profileData),
+  sendOTP: (phone) => api.post('/auth/send-otp', { phone }),
+  verifyOTP: (phone, otp) => api.post('/auth/verify-otp', { phone, otp }),
+  forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
 };
 
 export const cartAPI = {
@@ -44,9 +47,6 @@ export const notificationAPI = {
 
 export const agentAPI = {
   chat: (userMessage, history) => api.post('/agent/chat', { userMessage, history }),
-  uploadPrescription: (formData) => api.post('/agent/chat/upload', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
 };
 
 export const medicineAPI = {
@@ -60,18 +60,17 @@ export const orderAPI = {
   getOrderDetails: (orderId) => api.get(`/order/${orderId}`),
 };
 
+export const adminAPI = {
+  getStats: () => api.get('/admin/dashboard'),
+  getInventory: () => api.get('/admin/inventory'),
+};
+
 export const prescriptionAPI = {
   upload: (formData) => api.post('/prescription/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   }),
   getMy: () => api.get('/prescription/my'),
   delete: (id) => api.delete(`/prescription/${id}`),
-};
-
-export const voiceAPI = {
-  stt: (formData) => api.post('/voice/stt', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
 };
 
 

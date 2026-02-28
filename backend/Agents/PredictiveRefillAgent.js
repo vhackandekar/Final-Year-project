@@ -7,7 +7,7 @@ const User = require('../schema/User');
 const Notification = require('../schema/Notification');
 
 class PredictiveRefillAgent {
-    async analyzeAndAlert(userId) {
+    async analyzeAndAlert(userId, parentTrace = null, sessionId = null) {
         try {
             console.log(`[PredictiveRefillAgent] 🔎 Analyzing User: ${userId}`);
 
@@ -34,7 +34,7 @@ class PredictiveRefillAgent {
 
                 for (const item of order.items) {
                     const medId = String(item.medicineId?._id || item.medicineId);
-                    
+
                     // FIX #1: Skip if we already processed this medicine (kept newest)
                     if (processedMedicines.has(medId)) {
                         console.log(`[PredictiveRefillAgent] ⏭️  Skipping duplicate medicine ${medId}, already have newest order`);
@@ -52,14 +52,14 @@ class PredictiveRefillAgent {
                     // FIX #4: Parse dosage properly - extract both quantity AND frequency
                     let unitsPerDay = 1;
                     const dosageStr = String(item.dosagePerDay || '');
-                    
+
                     // Pattern: "2 tablets" or "2 tablets 3 times daily" or "3 tablets BD"
                     const quantityMatch = dosageStr.match(/(\d+)\s*(tablet|ml|dose|unit)/i);
                     const frequencyMatch = dosageStr.match(/(\d+)\s*times?\s*(?:a\s*)?day|BD|BID|TID|QID|QD/i);
-                    
+
                     let quantity = quantityMatch ? parseInt(quantityMatch[1], 10) : 1;
                     let frequency = 1;
-                    
+
                     if (frequencyMatch) {
                         const freq = frequencyMatch[1] || frequencyMatch[0];
                         if (freq === 'BD' || freq === 'BID') frequency = 2;
@@ -68,18 +68,18 @@ class PredictiveRefillAgent {
                         else if (freq === 'QD') frequency = 1;
                         else frequency = parseInt(freq, 10) || 1;
                     }
-                    
+
                     unitsPerDay = quantity * frequency;
                     console.log(`[PredictiveRefillAgent] 📋 ${medicineName}: dosageStr="${dosageStr}" → ${quantity} × ${frequency} = ${unitsPerDay} units/day`);
 
                     const totalConsumable = item.quantity;
                     const consumed = daysPassed * unitsPerDay;
                     const remaining = totalConsumable - consumed;
-                    
+
                     // FIX #3: Track both daysLeft AND isOverdue
                     let daysLeft = 0;
                     let isOverdue = false;
-                    
+
                     if (remaining > 0) {
                         daysLeft = Math.round(remaining / unitsPerDay);
                     } else {

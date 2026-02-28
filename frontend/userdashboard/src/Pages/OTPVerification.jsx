@@ -1,13 +1,27 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { ShieldCheck, Activity } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ShieldCheck, Activity, ArrowRight, RefreshCw, Mail, CheckCircle2 } from 'lucide-react';
+import { authAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 const OTPVerification = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { login: setAuthData } = useAuth();
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [isLoading, setIsLoading] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false);
+  const [error, setError] = useState('');
   const inputRefs = useRef([]);
+
+  const phone = location.state?.phone || '';
+
+  useEffect(() => {
+    if (!phone) {
+      navigate('/register');
+    }
+  }, [phone, navigate]);
 
   const handleChange = (index, value) => {
     if (isNaN(value)) return;
@@ -28,82 +42,161 @@ const OTPVerification = () => {
     }
   };
 
-  const handleVerify = (e) => {
+  const handleVerify = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    // Simulate verification
-    setTimeout(() => {
+    setError('');
+
+    try {
+      const otpString = otp.join('');
+      const response = await authAPI.verifyOTP(phone, otpString);
+
+      if (response.data.verified || response.data.token) {
+        setIsSuccess(true);
+        console.log("OTP Verified successfully. Redirecting to Login page...");
+        // Redirect to login after success. User must login manually.
+        setTimeout(() => navigate('/'), 2000);
+      }
+    } catch (err) {
+      console.error("Verification failed:", err);
+      setError(err.response?.data?.error || err.response?.data?.message || "Invalid OTP. Please try again.");
+    } finally {
       setIsLoading(false);
-      navigate('/');
-    }, 1500);
+    }
+  };
+
+  const handleResend = async () => {
+    setIsLoading(true);
+    setError('');
+    try {
+      await authAPI.sendOTP(phone);
+      alert("OTP Resent!");
+    } catch (err) {
+      setError("Failed to resend OTP.");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#0B0A14] p-8 overflow-hidden relative">
-      <div className="absolute top-[-10%] left-[-10%] w-[400px] h-[400px] bg-purple-900/20 blur-[100px] rounded-full"></div>
-      <div className="absolute bottom-[-10%] right-[-10%] w-[400px] h-[400px] bg-purple-900/20 blur-[100px] rounded-full"></div>
+      {/* Background Glows */}
+      <div className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-purple-900/10 blur-[120px] rounded-full"></div>
+      <div className="absolute bottom-[-10%] right-[-10%] w-[500px] h-[500px] bg-indigo-900/10 blur-[120px] rounded-full"></div>
 
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.9 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.5 }}
-        className="w-full max-w-md bg-white/5 backdrop-blur-lg p-10 rounded-2xl border border-purple-500/20 shadow-[0_0_50px_-12px_rgba(124,58,237,0.3)] space-y-7 relative z-10 text-center"
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6 }}
+        className="w-full max-w-[400px] bg-[#11121e] backdrop-blur-xl p-6 md:p-7 rounded-[2rem] border border-white/5 shadow-2xl space-y-5 relative z-10 text-center"
       >
-        <div className="space-y-3">
-          <div className="inline-flex items-center justify-center p-3 rounded-full bg-purple-500/10 mb-2">
-            <ShieldCheck className="w-8 h-8 text-purple-400" />
-          </div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-400 to-purple-600 bg-clip-text text-transparent">
-            Verify Email
-          </h1>
-          <p className="text-purple-300/60 text-sm">
-            Please enter the 6-digit code sent to your email
-          </p>
-        </div>
+        <AnimatePresence mode="wait">
+          {!isSuccess ? (
+            <motion.div
+              key="verification-form"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              className="space-y-5"
+            >
+              <div className="space-y-1.5 text-center">
+                <div className="inline-flex items-center justify-center p-2.5 mb-1 rounded-2xl bg-[#1c1d2b] border border-white/5 shadow-lg group">
+                  <Mail className="w-5 h-5 text-purple-500 transition-transform group-hover:scale-110" />
+                </div>
+                <h1 className="text-xl font-black tracking-tight text-white">
+                  Verify Identity
+                </h1>
+                <p className="text-white/40 font-bold uppercase tracking-[0.2em] text-[8px]">
+                  6-Digit OTP Sent to +91{phone}
+                </p>
+              </div>
 
-        <form onSubmit={handleVerify} className="space-y-8">
-          <div className="flex justify-center gap-3">
-            {otp.map((digit, index) => (
-              <input
-                key={index}
-                ref={(el) => (inputRefs.current[index] = el)}
-                type="text"
-                maxLength="1"
-                value={digit}
-                autoComplete="off"
-                onChange={(e) => handleChange(index, e.target.value)}
-                onKeyDown={(e) => handleKeyDown(index, e)}
-                className="w-12 h-14 bg-[#141225] border border-purple-800 text-white rounded-lg text-center text-xl font-bold focus:border-purple-400 focus:ring-2 focus:ring-purple-500/40 outline-none transition-all duration-300"
-              />
-            ))}
-          </div>
+              {error && (
+                <div className="p-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-500 text-[10px] font-bold">
+                  {error}
+                </div>
+              )}
 
+              <form onSubmit={handleVerify} className="space-y-6">
+                <div className="flex justify-center gap-2">
+                  {otp.map((digit, index) => (
+                    <input
+                      key={index}
+                      ref={(el) => (inputRefs.current[index] = el)}
+                      type="text"
+                      maxLength="1"
+                      value={digit}
+                      autoComplete="off"
+                      onChange={(e) => handleChange(index, e.target.value)}
+                      onKeyDown={(e) => handleKeyDown(index, e)}
+                      className="w-10 h-11 md:w-11 md:h-12 bg-[#1c1d2b]/50 border border-white/5 text-white rounded-xl text-center text-lg font-black focus:outline-none focus:border-purple-500/50 focus:ring-4 focus:ring-purple-500/10 transition-all shadow-inner"
+                    />
+                  ))}
+                </div>
+
+                <div className="space-y-3">
+                  <motion.button
+                    whileHover={{ scale: 1.01 }}
+                    whileTap={{ scale: 0.99 }}
+                    type="submit"
+                    disabled={isLoading || otp.some(d => !d)}
+                    className="w-full bg-purple-600 hover:bg-purple-500 text-white text-xs font-black py-3 rounded-xl flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-xl shadow-purple-900/10 uppercase tracking-widest"
+                  >
+                    {isLoading ? (
+                      <Activity className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <>
+                        <span>Validate Code</span>
+                        <ArrowRight size={14} />
+                      </>
+                    )}
+                  </motion.button>
+
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    className="flex items-center justify-center space-x-2 w-full text-[9px] font-black text-white/50 hover:text-purple-400 transition-colors uppercase tracking-widest"
+                  >
+                    <RefreshCw size={10} />
+                    <span>Resend OTP Code</span>
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="success-message"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="py-6 space-y-4"
+            >
+              <div className="relative inline-flex items-center justify-center">
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1.2, opacity: 0 }}
+                  transition={{ duration: 1, repeat: Infinity }}
+                  className="absolute inset-0 bg-green-500/20 rounded-full"
+                />
+                <div className="relative bg-green-500/20 p-4 rounded-full border border-green-500/30">
+                  <CheckCircle2 className="w-8 h-8 text-green-500" />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-black text-white">Verified</h2>
+                <p className="text-white/40 text-[10px] font-medium">
+                  {location.state?.phone ? 'Authentication successful...' : 'Redirecting to login...'}
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="pt-4 border-t border-white/5 mt-1">
           <button
-            type="submit"
-            disabled={isLoading || otp.some(d => !d)}
-            className="w-full bg-gradient-to-r from-purple-600 to-purple-800 text-white font-bold py-3.5 rounded-lg hover:scale-[1.03] hover:shadow-[0_0_20px_rgba(124,58,237,0.4)] active:scale-95 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
-          >
-            {isLoading ? (
-               <>
-                 <Activity className="w-5 h-5 animate-spin" />
-                 <span>Verifying...</span>
-               </>
-            ) : "Verify & Create Account"}
-          </button>
-        </form>
-
-        <div className="space-y-4 pt-4 border-t border-white/5">
-          <p className="text-xs text-purple-300/40">
-            Didn't receive the code?{' '}
-            <button className="text-purple-400 font-semibold hover:text-purple-300 transition-colors">
-              Resend Code
-            </button>
-          </p>
-          <button 
             onClick={() => navigate('/register')}
-            className="text-xs text-purple-300/40 hover:text-purple-300 transition-colors"
+            className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 hover:text-white transition-colors"
           >
-            Back to Registration
+            ← Back to Registration
           </button>
         </div>
       </motion.div>

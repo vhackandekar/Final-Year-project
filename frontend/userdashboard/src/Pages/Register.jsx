@@ -11,6 +11,7 @@ const Register = () => {
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
+    phone: '',
     password: '',
     confirmPassword: '',
     role: 'User'
@@ -34,14 +35,19 @@ const Register = () => {
         email: formData.email,
         password: formData.password,
         role: formData.role.toUpperCase(), // Normalize to USER/ADMIN
-        phone: "0000000000" // Placeholder phone
+        phone: formData.phone
       });
 
-      // Notify user and navigate to login
+      // Send OTP after registration
+      await authAPI.sendOTP(formData.phone);
+
+      // Notify user and navigate to verification
       setShowPopup(true);
+      console.log("Registration successful, navigating to /verify-otp with phone:", formData.phone);
       setTimeout(() => {
         setIsLoading(false);
-        navigate('/'); // Go to login after successful registration
+        setShowPopup(false);
+        navigate('/verify-otp', { state: { phone: formData.phone } });
       }, 2000);
     } catch (error) {
       console.error("Registration failed:", error);
@@ -94,6 +100,18 @@ const Register = () => {
               placeholder="example@gmail.com"
               className="w-full bg-[#141225] border border-purple-800 text-white rounded-lg px-4 py-3 text-sm focus:border-purple-400 focus:ring-2 focus:ring-purple-500/40 outline-none transition-all duration-300 placeholder:text-purple-300/20"
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-purple-300/70 ml-1">Phone Number</label>
+            <input
+              type="tel"
+              required
+              autoComplete="off"
+              placeholder="+91 98765 43210"
+              className="w-full bg-[#141225] border border-purple-800 text-white rounded-lg px-4 py-3 text-sm focus:border-purple-400 focus:ring-2 focus:ring-purple-500/40 outline-none transition-all duration-300 placeholder:text-purple-300/20"
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
             />
           </div>
 
@@ -167,7 +185,7 @@ const Register = () => {
             </div>
             <div>
               <h4 className="text-white font-bold text-sm">OTP Sent!</h4>
-              <p className="text-purple-300/60 text-xs text-nowrap">Verification code sent to your email.</p>
+              <p className="text-purple-300/60 text-xs text-nowrap">Verification code sent to your phone.</p>
             </div>
           </motion.div>
         )}

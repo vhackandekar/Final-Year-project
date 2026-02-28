@@ -62,7 +62,7 @@ const uploadHandler = (req, res, next) => {
 
 router.get('/validate', verifyToken, prescriptionController.validatePrescription);
 router.get('/my', verifyToken, prescriptionController.getUserPrescriptions);
-// router.post('/upload', verifyToken, uploadHandler, prescriptionController.uploadPrescription);
+router.post('/upload', verifyToken, uploadHandler, prescriptionController.uploadPrescription);
 router.delete('/:id', verifyToken, prescriptionController.deletePrescription);
 router.get('/all', verifyToken, isAdmin, prescriptionController.getAllPrescriptions);
 router.put('/review/:id', verifyToken, isAdmin, prescriptionController.adminReviewPrescription);

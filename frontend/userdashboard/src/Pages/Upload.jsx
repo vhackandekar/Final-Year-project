@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Upload, FileText, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { Upload, FileText, CheckCircle2, AlertCircle, Loader2, Sparkles } from 'lucide-react';
 import { Card, Button, Badge } from '../Component/UI';
 import { medicineAPI, prescriptionAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -188,8 +188,7 @@ const UploadPage = () => {
   );
 };
 
-// Import Sparkles from lucide-react (missing in current imports)
-import { Sparkles } from 'lucide-react';
+
 
 export default UploadPage;
 

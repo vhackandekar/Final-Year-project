@@ -74,8 +74,8 @@ exports.placeOrder = async (req, res) => {
         let orderItems = items;
         let finalAmount = totalAmount;
 
-        // 1. Resolve Items if cartId is provided
-        if (cartId) {
+        // 1. Resolve Items if sent via cartId but NO items provided explicitly
+        if (cartId && (!orderItems || orderItems.length === 0)) {
             const cart = await Cart.findById(cartId).populate('items.medicineId');
             if (cart) {
                 orderItems = cart.items.map(item => ({
@@ -99,14 +99,20 @@ exports.placeOrder = async (req, res) => {
 
         await order.save();
 
-        // 3. Mark cart as completed
-        if (cartId) {
-            await Cart.findByIdAndUpdate(cartId, { status: 'COMPLETED' });
-        } else {
-            await Cart.findOneAndUpdate(
-                { userId, status: 'PENDING' },
-                { $set: { status: 'COMPLETED' } }
-            );
+        // 3. Update Cart based on what was ordered
+        if (userId) {
+            const pendingCart = await Cart.findOne({ userId, status: 'PENDING' });
+            if (pendingCart) {
+                // Remove the items just ordered from the pending cart
+                const orderedMedIds = items.map(i => i.medicineId.toString());
+                pendingCart.items = pendingCart.items.filter(
+                    cartItem => !orderedMedIds.includes(cartItem.medicineId.toString())
+                );
+
+                // If cart is now empty, we could keep it or close it, but let's keep it 
+                // as 'PENDING' for future additions unless the user specifically clears it.
+                await pendingCart.save();
+            }
         }
 
         // 4. Save an admin notification and emit real-time event
@@ -165,36 +171,49 @@ exports.getOrderById = async (req, res) => {
 
 exports.cancelOrder = async (req, res) => {
     try {
-        const order = await Order.findById(req.params.id);
-        if (!order) return res.status(404).json({ error: 'Order not found' });
+        const orderId = req.params.id;
+        console.log(`Cancelling order: ${orderId} for user: ${req.user.id}`);
+
+        const order = await Order.findById(orderId);
+        if (!order) {
+            console.warn(`Order not found: ${orderId}`);
+            return res.status(404).json({ error: 'Order not found' });
+        }
 
         // Security Check
         if (req.user.id !== order.userId.toString() && req.user.role !== 'ADMIN') {
-            return res.status(403).json({ error: 'Access denied.' });
+            return res.status(403).json({ error: 'Access denied. You can only cancel your own orders.' });
         }
 
-        // Can only cancel if PENDING or PROCESSING?
-        // Let's allow cancelling if not SHIPPED or DELIVERED for now
-        if (['SHIPPED', 'DELIVERED'].includes(order.status)) {
+        const status = order.status.toUpperCase();
+        console.log(`Current order status: ${status}`);
+
+        // Can only cancel if PENDING or CONFIRMED or PROCESSING (if not shipped)
+        if (['SHIPPED', 'DELIVERED'].includes(status)) {
             return res.status(400).json({ error: 'Cannot cancel an order that is already shipped or delivered.' });
         }
 
-        if (order.status === 'CANCELLED') {
+        if (status === 'CANCELLED') {
             return res.status(400).json({ error: 'Order is already cancelled.' });
         }
 
         // Revert stock
+        console.log(`Reverting stock for order ${orderId}`);
         for (const item of order.items) {
-            await Medicine.findByIdAndUpdate(item.medicineId, {
-                $inc: { stock: item.quantity }
-            });
+            if (item.medicineId) {
+                await Medicine.findByIdAndUpdate(item.medicineId, {
+                    $inc: { stock: item.quantity }
+                });
+            }
         }
 
         order.status = 'CANCELLED';
         await order.save();
+        console.log(`Order ${orderId} cancelled successfully`);
 
         res.json({ message: 'Order cancelled successfully', order });
     } catch (error) {
+        console.error("Cancel Order Error:", error);
         res.status(500).json({ error: error.message });
     }
 };

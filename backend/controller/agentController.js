@@ -261,9 +261,11 @@ exports.chatUpload = async (req, res) => {
 };
 
 exports.chat = async (req, res) => {
-    const { userMessage, userHistory: chatHistory, sessionId, preferredLanguage } = req.body;
+    const { userMessage, userHistory, sessionId, userLanguage = "English" } = req.body;
     const userId = req.user.id;
+    const userName = req.user.name;
 
+    console.log(`Agent Chat: User Message: "${userMessage}", Session: ${sessionId}, Language: ${userLanguage}`);
     if (!userMessage) {
         return res.status(400).json({ error: "userMessage is required" });
     }
@@ -298,13 +300,13 @@ exports.chat = async (req, res) => {
         // --- STEP 1: Conversational Agent AI (Decision Generation) ---
         const agentResult = await ConversationalAgent.processMessage(
             userMessage,
-            chatHistory || [],
+            userHistory || [],
             orderHistory || [],
             availableMedicines,
             userPrescriptions,
             userCart || { items: [] },
             user?.name || "User",
-            preferredLanguage || "English",
+            userLanguage || "English",
             trace,
             sessionId
         );
@@ -316,9 +318,27 @@ exports.chat = async (req, res) => {
         }) : null;
 
         // A. INFORMATIONAL (No DB side-effects)
-        const informationalIntents = ['VIEW_CART', 'GENERAL_QUERY', 'SYMPTOM_QUERY', 'HISTORY_QUERY', 'FALLBACK'];
+        const informationalIntents = ['VIEW_CART', 'GENERAL_QUERY', 'SYMPTOM_QUERY', 'FALLBACK'];
         if (informationalIntents.includes(agentResult.intent)) {
             if (logicSpan) logicSpan.end({ output: "INFORMATIONAL_QUERY_COMPLETED" });
+            if (langfuse) await langfuse.flushAsync();
+            return res.json({ agentResponse: agentResult, workflowStatus: 'COMPLETED_CONVERSATION' });
+        }
+
+        // A2. HISTORY_QUERY (Fetch recent orders)
+        if (agentResult.intent === 'HISTORY_QUERY') {
+            const recentOrders = await Order.find({ userId }).sort({ orderDate: -1 }).limit(3).populate('items.medicineId');
+            let historyText = "";
+            if (recentOrders.length > 0) {
+                historyText = "\n\nYour recent orders:\n" + recentOrders.map(o =>
+                    `- #${o._id.toString().slice(-6)}: ${o.items.map(i => i.medicineId.name).join(', ')} (Status: ${o.status})`
+                ).join('\n');
+            } else {
+                historyText = "\n\nI couldn't find any order history for you yet.";
+            }
+            agentResult.answer += historyText;
+
+            if (logicSpan) logicSpan.end({ output: "HISTORY_FETCHED" });
             if (langfuse) await langfuse.flushAsync();
             return res.json({ agentResponse: agentResult, workflowStatus: 'COMPLETED_CONVERSATION' });
         }
@@ -383,7 +403,7 @@ exports.chat = async (req, res) => {
             }).sort({ orderDate: -1 });
 
             if (recentOrder) {
-                recentOrder.status = 'Cancelled';
+                recentOrder.status = 'CANCELLED';
                 await recentOrder.save();
                 agentResult.answer += ` (Your order #${recentOrder._id.toString().slice(-6)} has been cancelled successfully.)`;
 
@@ -522,6 +542,42 @@ exports.chat = async (req, res) => {
                 pendingOrderData: { items: confirmedItems, totalAmount: calcTotal }
             }).save();
 
+            // G. PROCESS_PAYMENT (Direct Checkout)
+            if (agentResult.intent === 'PROCESS_PAYMENT') {
+                const itemsToProcess = (agentResult.items && agentResult.items.length > 0) ? agentResult.items : (userCart ? userCart.items : []);
+
+                if (itemsToProcess.length === 0) {
+                    agentResult.answer = "Your cart is empty. What would you like to buy?";
+                    return res.json({ agentResponse: agentResult, workflowStatus: 'EMPTY_CART' });
+                }
+
+                // 1. Create a "Staging" order via Placement Agent
+                const itemsToOrder = [];
+                for (const item of itemsToProcess) {
+                    const medicine = await Medicine.findOne({ name: new RegExp(item.medicine_name || item.medicineId.name, 'i') });
+                    if (medicine) {
+                        itemsToOrder.push({ medicineId: medicine._id, quantity: item.quantity || 1, dosage: item.dosage || medicine.dosage });
+                    }
+                }
+
+                const result = await OrderPlacementAgent.processOrder(userId, itemsToOrder, agentResult.total_price);
+                if (!result.success) throw new Error(result.error);
+
+                if (logicSpan) logicSpan.end({ output: "PAYMENT_TRIGGERED" });
+                if (langfuse) await langfuse.flushAsync();
+
+                const agentResponse = {
+                    ...agentResult,
+                    answer: agentResult.answer || "I've processed your request. Please click the **Pay Now** button below to complete the transaction.",
+                    order: result.order
+                };
+
+                return res.json({
+                    agentResponse,
+                    workflowStatus: 'PAYMENT_PENDING'
+                });
+            }
+
             if (logicSpan) logicSpan.end({ output: "AWAITING_CONFIRMATION" });
             if (langfuse) await langfuse.flushAsync();
             return res.json({ agentResponse: agentResult, workflowStatus: 'AWAITING_CONFIRMATION' });
@@ -545,6 +601,24 @@ exports.chat = async (req, res) => {
         if (langfuse) await langfuse.flushAsync();
         console.error("Agentic Flow Error:", error);
         res.status(500).json({ error: error.message });
+    }
+};
+
+exports.chatAction = async (req, res) => {
+    const { actionType, actionData } = req.body;
+    const userId = req.user.id;
+    try {
+        const user = await User.findById(userId);
+        const aiResponse = await ConversationalAgent.processAction(
+            actionType,
+            actionData,
+            user.name,
+            user.language || 'English'
+        );
+        res.json({ agentResponse: aiResponse });
+    } catch (e) {
+        console.error("Action confirmation error:", e);
+        res.status(500).json({ error: e.message });
     }
 };
 

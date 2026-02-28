@@ -11,6 +11,8 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('');
+  const [loginMode, setLoginMode] = useState('email'); // 'email' or 'phone'
   const [role, setRole] = useState('User');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -47,6 +49,22 @@ const Login = () => {
     }
   };
 
+  const handlePhoneLogin = async (e) => {
+    e.preventDefault();
+    if (!phone) return alert("Please enter phone number");
+    setIsLoading(true);
+
+    try {
+      await authAPI.sendOTP(phone);
+      navigate('/verify-otp', { state: { phone } });
+    } catch (error) {
+      console.error("Phone login failed:", error);
+      alert(error.response?.data?.error || "Failed to send OTP");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-[#0a0b14] flex items-center justify-center p-4">
       {/* Background Animated Shapes */}
@@ -76,56 +94,96 @@ const Login = () => {
             <Activity className="w-6 h-6 text-purple-500 transition-transform group-hover:scale-110" />
           </div>
           <h1 className="text-3xl font-black tracking-tight text-white mb-1">
-            AI Pharmacy
+            {new Date().getHours() < 12 ? 'Good Morning' : (new Date().getHours() < 18 ? 'Good Afternoon' : 'Good Evening')}
           </h1>
           <p className="text-white/30 font-black uppercase tracking-[0.2em] text-[9px]">
-            Secure Access Portal
+            {loginMode === 'email' ? 'AI Pharmacy Access' : 'OTP Secure Verification'}
           </p>
         </div>
 
-        {/* Login Form */}
-        <form onSubmit={handleLogin} className="space-y-4">
-          {/* Email Field */}
-          <div className="space-y-2">
-            <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Email Address</label>
-            <div className="relative group">
-              <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-purple-500 transition-colors" />
-              <input
-                type="email"
-                required
-                autoComplete="off"
-                name="email_hidden"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="example@gmail.com"
-                className="w-full bg-[#1c1d2b]/50 border border-white/5 rounded-xl py-3 pl-11 pr-5 text-sm text-white placeholder:text-white/10 focus:outline-none focus:border-purple-500/50 focus:ring-4 focus:ring-purple-500/10 transition-all"
-              />
-            </div>
-          </div>
+        {/* Login Mode Tabs */}
+        <div className="flex p-1 bg-[#1c1d2b]/50 rounded-xl mb-6 border border-white/5">
+          <button
+            onClick={() => setLoginMode('email')}
+            className={`flex-1 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-lg transition-all ${loginMode === 'email' ? 'bg-purple-600 text-white shadow-lg' : 'text-white/40 hover:text-white/60'
+              }`}
+          >
+            Email Access
+          </button>
+          <button
+            onClick={() => setLoginMode('phone')}
+            className={`flex-1 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-lg transition-all ${loginMode === 'phone' ? 'bg-purple-600 text-white shadow-lg' : 'text-white/40 hover:text-white/60'
+              }`}
+          >
+            Phone Access
+          </button>
+        </div>
 
-          {/* Password Field */}
-          <div className="space-y-2">
-            <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Password</label>
-            <div className="relative group">
-              <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-purple-500 transition-colors" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                autoComplete="new-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-[#1c1d2b]/50 border border-white/5 rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder:text-white/10 focus:outline-none focus:border-purple-500/50 focus:ring-4 focus:ring-purple-500/10 transition-all"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-white/20 hover:text-white/60 transition-colors"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
+        {/* Login Form */}
+        <form onSubmit={loginMode === 'email' ? handleLogin : handlePhoneLogin} className="space-y-4">
+          {loginMode === 'email' ? (
+            <>
+              {/* Email Field */}
+              <div className="space-y-2">
+                <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Email Address</label>
+                <div className="relative group">
+                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-purple-500 transition-colors" />
+                  <input
+                    type="email"
+                    required={loginMode === 'email'}
+                    autoComplete="off"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="example@gmail.com"
+                    className="w-full bg-[#1c1d2b]/50 border border-white/5 rounded-xl py-3 pl-11 pr-5 text-sm text-white placeholder:text-white/10 focus:outline-none focus:border-purple-500/50 focus:ring-4 focus:ring-purple-500/10 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Password Field */}
+              <div className="space-y-2">
+                <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Password</label>
+                <div className="relative group">
+                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-purple-500 transition-colors" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required={loginMode === 'email'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-[#1c1d2b]/50 border border-white/5 rounded-xl py-3 pl-11 pr-12 text-sm text-white placeholder:text-white/10 focus:outline-none focus:border-purple-500/50 focus:ring-4 focus:ring-purple-500/10 transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-white/20 hover:text-white/60 transition-colors"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Phone Field */}
+              <div className="space-y-2">
+                <label className="text-[10px] font-black uppercase tracking-widest text-white/40 ml-1">Phone Number</label>
+                <div className="relative group">
+                  <Activity className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-purple-500 transition-colors" />
+                  <input
+                    type="tel"
+                    required={loginMode === 'phone'}
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="9876543210"
+                    className="w-full bg-[#1c1d2b]/50 border border-white/5 rounded-xl py-3 pl-11 pr-5 text-sm text-white placeholder:text-white/10 focus:outline-none focus:border-purple-500/50 focus:ring-4 focus:ring-purple-500/10 transition-all"
+                  />
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Role Selection */}
           <div className="space-y-2">
@@ -159,7 +217,7 @@ const Login = () => {
           <motion.button
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
-            disabled={isLoading || !email || !password}
+            disabled={isLoading || (loginMode === 'email' ? (!email || !password) : !phone)}
             type="submit"
             className="w-full bg-purple-600 hover:bg-purple-500 text-white text-sm font-black py-4 rounded-2xl flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-xl shadow-purple-900/10 mt-2"
           >
@@ -171,7 +229,7 @@ const Login = () => {
                 <Activity className="w-5 h-5" />
               </motion.div>
             ) : (
-              <span>Login</span>
+              <span>{loginMode === 'email' ? 'Login' : 'Send OTP'}</span>
             )}
           </motion.button>
 

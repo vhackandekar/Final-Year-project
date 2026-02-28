@@ -1,30 +1,62 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShoppingCart, Trash2, Plus, Minus, ArrowRight, Package, Sparkles, AlertCircle, ChevronRight } from 'lucide-react';
+import { ShoppingCart, Trash2, Plus, Minus, ArrowRight, Package, Sparkles } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useOrders } from '../context/OrderContext';
 import { Button, Badge } from '../Component/UI';
 import { useNavigate } from 'react-router-dom';
+import PaymentModal from '../Component/PaymentModal';
 
 const CartPage = () => {
   const { theme } = useTheme();
-  const { cart, removeFromCart, updateCartQty, placeCartOrder, loading, fetchCart } = useOrders();
+  const { cart, removeFromCart, updateCartQty, placeCartOrder, clearCart, loading, fetchCart } = useOrders();
   const navigate = useNavigate();
 
-  const total = cart.reduce((sum, item) => sum + (item.price || 0) * item.qty, 0);
+  // Selection state
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [isPaymentOpen, setIsPaymentOpen] = useState(false);
+
+  // Initialize selection
+  useEffect(() => {
+    if (cart.length > 0 && selectedIds.length === 0) {
+      setSelectedIds(cart.map(item => item.id));
+    }
+  }, [cart]);
+
+  const selectedItems = cart.filter(item => selectedIds.includes(item.id));
+  const subtotal = selectedItems.reduce((sum, item) => sum + (item.price || 0) * item.qty, 0);
+
+  const toggleItem = (id) => {
+    setSelectedIds(prev =>
+      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
+    );
+  };
 
   const handlePlaceOrder = async () => {
-    if (window.confirm("Confirm order placement and proceed to payment?")) {
-      await placeCartOrder();
+    if (selectedItems.length === 0) {
+      alert("Please select at least one item to place an order.");
+      return;
+    }
+    setIsPaymentOpen(true);
+  };
+
+  const onPaymentComplete = async (paymentData) => {
+    try {
+      await placeCartOrder({
+        selectedIds: selectedIds,
+        paymentMethod: paymentData.method || 'ONLINE',
+        paymentStatus: 'Paid'
+      });
+      setIsPaymentOpen(false);
+      setSelectedIds([]);
+    } catch (error) {
+      console.error("Order finalization failed:", error);
     }
   };
 
   const handleClearCart = async () => {
     if (window.confirm("Are you sure you want to clear your cart?")) {
-      // Manual removal for now since we don't have a clear endpoint
-      for (const item of cart) {
-        await removeFromCart(item.id);
-      }
+      await clearCart();
     }
   };
 
@@ -55,29 +87,6 @@ const CartPage = () => {
           )}
         </div>
       </motion.div>
-
-      {/* Prescription Warning Banner */}
-      {cart.some(item => item.prescriptionRequired && item.prescriptionStatus !== 'VERIFIED') && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="mb-8 p-6 rounded-[2rem] bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-4"
-        >
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-amber-500/20 rounded-2xl text-amber-500">
-              <AlertCircle size={24} />
-            </div>
-            <div>
-              <h4 className="font-black text-sm text-brand-text-primary uppercase tracking-tight">Prescription Verification Required</h4>
-              <p className="text-xs font-medium opacity-60 text-brand-text-secondary">Some items in your cart require a valid prescription before we can process your order.</p>
-            </div>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => navigate('/prescriptions')} className="whitespace-nowrap">
-            Manage Prescriptions
-            <ChevronRight size={16} className="ml-1" />
-          </Button>
-        </motion.div>
-      )}
 
       {cart.length === 0 ? (
         <motion.div
@@ -114,6 +123,14 @@ const CartPage = () => {
                     : 'bg-white border-slate-100 shadow-sm hover:shadow-md'
                     }`}
                 >
+                  {/* Custom Checkbox */}
+                  <div
+                    className={`w-5 h-5 rounded-md border-2 flex items-center justify-center cursor-pointer transition-all ${selectedIds.includes(item.id) ? 'bg-brand-primary border-brand-primary' : (theme === 'dark' ? 'border-white/10' : 'border-slate-200')}`}
+                    onClick={() => toggleItem(item.id)}
+                  >
+                    {selectedIds.includes(item.id) && <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} className="w-2 h-2 bg-white rounded-full" />}
+                  </div>
+
                   {/* Medicine Icon */}
                   <div className={`w-16 h-16 rounded-2xl flex items-center justify-center text-3xl flex-shrink-0 ${theme === 'dark' ? 'bg-white/5' : 'bg-slate-50'
                     }`}>
@@ -128,19 +145,6 @@ const CartPage = () => {
                       ₹{((item.price || 0) * item.qty).toFixed(2)}
                       <span className="text-xs opacity-40 font-medium ml-1">(₹{(item.price || 0).toFixed(2)} each)</span>
                     </p>
-                    {item.prescriptionRequired && (
-                      <div className="mt-2 flex items-center gap-2">
-                        {item.prescriptionStatus === 'VERIFIED' ? (
-                          <Badge variant="success" size="sm" className="px-2 py-0.5 text-[10px]">✅ Verified</Badge>
-                        ) : item.prescriptionStatus === 'PENDING' ? (
-                          <Badge variant="warning" size="sm" className="px-2 py-0.5 text-[10px]">🟡 Verifying...</Badge>
-                        ) : item.prescriptionStatus === 'REJECTED' ? (
-                          <Badge variant="danger" size="sm" className="px-2 py-0.5 text-[10px] cursor-pointer" onClick={() => navigate('/prescriptions')}>❌ Action Required</Badge>
-                        ) : (
-                          <Badge variant="secondary" size="sm" className="px-2 py-0.5 text-[10px] cursor-pointer" onClick={() => navigate('/prescriptions')}>📄 Prescription Needed</Badge>
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {/* Quantity Controls */}
@@ -173,21 +177,17 @@ const CartPage = () => {
             </AnimatePresence>
           </div>
 
-          {/* Order Summary */}
+          {/* Summary */}
           <div className="lg:col-span-1">
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
-              className={`rounded-2xl p-6 border sticky top-28 ${theme === 'dark'
-                ? 'bg-white/3 border-white/8'
-                : 'bg-white border-slate-100 shadow-lg shadow-slate-100'
-                }`}
+              className={`rounded-2xl p-6 border sticky top-28 ${theme === 'dark' ? 'bg-white/3 border-white/8' : 'bg-white border-slate-100 shadow-lg'}`}
             >
               <h3 className="font-black text-lg mb-6 tracking-tight">Order Summary</h3>
 
               <div className="space-y-3 mb-6">
-                {cart.map(item => (
+                {selectedItems.map(item => (
                   <div key={item.id} className="flex items-center justify-between text-sm">
                     <span className="opacity-60 font-medium truncate mr-2">{item.name} ×{item.qty}</span>
                     <span className="font-black">₹{((item.price || 0) * item.qty).toFixed(2)}</span>
@@ -198,31 +198,31 @@ const CartPage = () => {
               <div className={`pt-4 border-t ${theme === 'dark' ? 'border-white/10' : 'border-slate-100'}`}>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-sm opacity-50 font-medium">Subtotal</span>
-                  <span className="text-sm font-black">₹{total.toFixed(2)}</span>
+                  <span className="text-sm font-black">₹{subtotal.toFixed(2)}</span>
                 </div>
                 <div className="flex items-center justify-between mb-6">
                   <span className="text-sm opacity-50 font-medium">Delivery</span>
                   <Badge variant="success">Free</Badge>
                 </div>
 
-                <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center justify-between mb-6 text-brand-primary">
                   <span className="font-black text-lg">Total</span>
-                  <span className="font-black text-xl text-brand-primary">₹{total.toFixed(2)}</span>
+                  <span className="font-black text-2xl">₹{subtotal.toFixed(2)}</span>
                 </div>
 
                 <Button
                   variant="primary"
                   size="lg"
-                  className="w-full"
+                  className="w-full flex items-center justify-center group"
                   onClick={handlePlaceOrder}
                   loading={loading}
                 >
                   <Package size={16} className="mr-2" />
                   Place Order
-                  <ArrowRight size={16} className="ml-2" />
+                  <ArrowRight size={16} className="ml-2 group-hover:translate-x-1 transition-transform" />
                 </Button>
 
-                <p className="text-center text-[10px] opacity-30 font-black uppercase tracking-widest mt-4">
+                <p className="text-center text-[10px] opacity-30 font-black uppercase tracking-widest mt-6">
                   Secure · Encrypted · HIPAA Compliant
                 </p>
               </div>
@@ -230,6 +230,14 @@ const CartPage = () => {
           </div>
         </div>
       )}
+
+      {/* Payment Gateway Modal */}
+      <PaymentModal
+        isOpen={isPaymentOpen}
+        onClose={() => setIsPaymentOpen(false)}
+        amount={subtotal}
+        onPaymentSuccess={onPaymentComplete}
+      />
     </div>
   );
 };

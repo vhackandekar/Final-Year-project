@@ -24,6 +24,7 @@ const webhookRoutes = require('./routes/webhookRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const voiceRoutes = require('./routes/voiceRoutes');
+const vendorRoutes = require('./routes/vendorRoutes');
 
 //midlewares
 app.use(express.json());
@@ -51,6 +52,8 @@ app.use('/webhook/n8n', webhookRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/voice', voiceRoutes);
+app.use('/api/vendor', vendorRoutes);
+app.use('/api/webhook', webhookRoutes);
 
 const port = process.env.PORT || 5000;
 //database connection – normalize URL (trim + strip quotes so .env parsing is robust)
