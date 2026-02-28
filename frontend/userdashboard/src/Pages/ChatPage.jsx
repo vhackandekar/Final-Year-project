@@ -10,9 +10,10 @@ import { useOrders } from '../context/OrderContext';
 import { useSidebar } from '../context/SidebarContext';
 import { useChat } from '../context/ChatContext';
 import { Button, ChatBubble, Badge, Toast } from '../Component/UI';
+import { voiceAPI } from '../services/api';
 
 const ChatPage = () => {
-  const { theme, language } = useTheme();
+  const { theme, language, setLanguage } = useTheme();
   const { placeOrder } = useOrders();
   const { collapseSidebar, expandSidebar } = useSidebar();
   const {
@@ -35,63 +36,92 @@ const ChatPage = () => {
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
-  const recognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
   const [shouldDiscard, setShouldDiscard] = useState(false);
 
-  const { setLanguage } = useTheme();
-
   useEffect(() => {
-    // Initialize SpeechRecognition
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      recognitionRef.current = new SpeechRecognition();
-      recognitionRef.current.continuous = false;
-      recognitionRef.current.interimResults = false;
+    // MediaRecorder handles recording audio
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      console.warn("MediaDevices/getUserMedia not supported in this browser.");
+    }
+  }, []);
 
-      recognitionRef.current.onstart = () => setIsListening(true);
-      recognitionRef.current.onend = () => {
-        setIsListening(false);
-        setShouldDiscard(false);
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorderRef.current = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      mediaRecorderRef.current.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
       };
-      recognitionRef.current.onerror = (event) => {
-        console.error("Speech recognition error:", event.error);
-        setIsListening(false);
-        setShouldDiscard(false);
-        setToastMsg(`Error: ${event.error}`);
+
+      mediaRecorderRef.current.onstop = async () => {
+        if (shouldDiscard) {
+          setShouldDiscard(false);
+          return;
+        }
+
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const formData = new FormData();
+        formData.append('audio', audioBlob, 'voice.webm');
+
+        setToastMsg("Analyzing voice input...");
+        setShowToast(true);
+
+        try {
+          const res = await voiceAPI.stt(formData);
+          if (res.data.transcript) {
+            setInputValue(prev => (prev ? `${prev} ${res.data.transcript}` : res.data.transcript));
+            setToastMsg(`Voice added! (${res.data.language})`);
+          } else {
+            setToastMsg("I couldn't quite hear that. Please try again.");
+          }
+        } catch (err) {
+          console.error("STT Error:", err);
+          setToastMsg("Voice processing failed. Using manual typing.");
+        }
         setShowToast(true);
       };
-      recognitionRef.current.onresult = (event) => {
-        if (shouldDiscard) return;
-        const transcript = event.results[0][0].transcript;
-        setInputValue(prev => (prev ? `${prev} ${transcript}` : transcript));
-      };
+
+      mediaRecorderRef.current.start();
+      setIsListening(true);
+    } catch (err) {
+      console.error("Mic access error:", err);
+      setToastMsg("Microphone access denied or not available.");
+      setShowToast(true);
     }
-  }, [shouldDiscard]);
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+      setIsListening(false);
+      // Stop all tracks to release the mic
+      mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop());
+    }
+  };
 
   const toggleListening = () => {
-    if (!recognitionRef.current) {
-      setToastMsg("Speech recognition is not supported in this browser.");
-      setShowToast(true);
-      return;
-    }
-
     if (isListening) {
-      recognitionRef.current.stop();
+      stopRecording();
     } else {
       setShouldDiscard(false);
-      recognitionRef.current.start();
+      startRecording();
     }
   };
 
   const cancelListening = () => {
-    if (recognitionRef.current) {
-      setShouldDiscard(true);
-      recognitionRef.current.stop();
-    }
+    setShouldDiscard(true);
+    stopRecording();
   };
 
   const languages = [
     { name: 'English', flag: '🇺🇸' },
+    { name: 'Marathi', flag: '🇮🇳' },
     { name: 'Hindi', flag: '🇮🇳' },
     { name: 'Spanish', flag: '🇪🇸' },
     { name: 'French', flag: '🇫🇷' },

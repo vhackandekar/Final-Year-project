@@ -2,14 +2,53 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
 import { useAuth } from './AuthContext';
 import { useOrders } from './OrderContext';
+import { useTheme } from './ThemeContext';
 
 const ChatContext = createContext();
 
 export const useChat = () => useContext(ChatContext);
 
+import { useSocket } from './SocketContext';
+
 export const ChatProvider = ({ children }) => {
   const { user } = useAuth();
   const { fetchCart, fetchOrders, fetchNotifications } = useOrders();
+  const { language } = useTheme();
+  const socket = useSocket();
+
+  useEffect(() => {
+    if (socket) {
+      socket.on('prescription_updated', (updated) => {
+        const aiMsg = {
+          id: Date.now() + Math.random(),
+          role: 'ai',
+          content: `🔔 UPDATE: Your prescription for ${updated.medicineId?.name || 'Medication'} has been processed. Current status: **${updated.status}**. ${updated.extractedData?.validationNotes ? '\n\nNotes: ' + updated.extractedData.validationNotes : ''}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+        addMessageToActive(aiMsg, true);
+        fetchCart();
+        fetchOrders();
+        fetchNotifications();
+      });
+
+      socket.on('notification', (notif) => {
+        if (notif.type === 'prescription') {
+          const aiMsg = {
+            id: Date.now() + Math.random(),
+            role: 'ai',
+            content: `📬 INFO: ${notif.message}`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          };
+          addMessageToActive(aiMsg, true);
+        }
+      });
+
+      return () => {
+        socket.off('prescription_updated');
+        socket.off('notification');
+      };
+    }
+  }, [socket]);
 
   // Storage keys
   const HISTORY_KEY = user ? `chat-history-${user.id}` : null;
@@ -112,9 +151,11 @@ export const ChatProvider = ({ children }) => {
           content: m.content
         }));
 
+        console.log(`[AI_REQUEST] Sending message in language: ${language}`);
         const { data } = await api.post('/agent/chat', {
           userMessage: msg.content,
-          userHistory: historyData
+          userHistory: historyData,
+          preferredLanguage: language
         });
 
         const aiMsg = {
@@ -148,6 +189,14 @@ export const ChatProvider = ({ children }) => {
   const uploadFile = async (file) => {
     const formData = new FormData();
     formData.append('prescription', file);
+
+    // Add current history for context-aware medicine recognition
+    const historyData = currentMessages.map(m => ({
+      role: m.role,
+      content: m.content
+    }));
+    formData.append('userHistory', JSON.stringify(historyData));
+    formData.append('preferredLanguage', language);
 
     const userMsg = {
       id: Date.now(),

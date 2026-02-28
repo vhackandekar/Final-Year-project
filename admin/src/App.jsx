@@ -61,29 +61,33 @@ function AppRoutes() {
   );
 }
 
+import { SocketProvider } from './context/SocketContext';
+
 export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-          <Toaster
-            position="top-right"
-            toastOptions={{
-              duration: 3000,
-              style: {
-                background: 'var(--bg-card)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border)',
-                borderRadius: '10px',
-                fontFamily: 'DM Sans, sans-serif',
-                fontSize: '14px',
-              },
-              success: { iconTheme: { primary: '#22c55e', secondary: 'white' } },
-              error: { iconTheme: { primary: '#ef4444', secondary: 'white' } },
-            }}
-          />
-        </BrowserRouter>
+        <SocketProvider>
+          <BrowserRouter>
+            <AppRoutes />
+            <Toaster
+              position="top-right"
+              toastOptions={{
+                duration: 3000,
+                style: {
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '10px',
+                  fontFamily: 'DM Sans, sans-serif',
+                  fontSize: '14px',
+                },
+                success: { iconTheme: { primary: '#22c55e', secondary: 'white' } },
+                error: { iconTheme: { primary: '#ef4444', secondary: 'white' } },
+              }}
+            />
+          </BrowserRouter>
+        </SocketProvider>
       </AuthProvider>
     </ThemeProvider>
   );

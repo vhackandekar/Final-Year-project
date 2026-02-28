@@ -68,6 +68,12 @@ export const prescriptionAPI = {
   delete: (id) => api.delete(`/prescription/${id}`),
 };
 
+export const voiceAPI = {
+  stt: (formData) => api.post('/voice/stt', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+};
+
 
 
 export default api;

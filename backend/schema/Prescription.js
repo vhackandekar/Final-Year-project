@@ -29,14 +29,19 @@ const prescriptionSchema = new mongoose.Schema({
     adminVerifiedAt: { type: Date },
     rejectionReason: { type: String },
 
-    // Deep OCR Analysis Results
+    // Deep OCR Analysis & Clinical Validation Results
     extractedData: {
         confidence: { type: Number },
+        handwritingClarity: { type: String, enum: ['POOR', 'AVERAGE', 'GOOD', 'N/A'] },
         detectedMedicines: [{ type: String }],
+        patientName: { type: String },
         doctorName: { type: String },
+        hospitalAddress: { type: String },
+        hospitalMobile: { type: String },
         issuedDate: { type: Date },
         dosage: { type: String },
-        validationNotes: { type: String }
+        validationNotes: { type: String },
+        medicineValidation: { type: mongoose.Schema.Types.Mixed } // Stores match reason and logic
     }
 }, { timestamps: true });
 

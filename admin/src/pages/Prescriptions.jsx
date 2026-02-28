@@ -7,7 +7,10 @@ import {
 import { getPrescriptions, reviewPrescription } from '../utils/api';
 import toast from 'react-hot-toast';
 
+import { useSocket } from '../context/SocketContext';
+
 export default function Prescriptions() {
+    const socket = useSocket();
     const [prescriptions, setPrescriptions] = useState([]);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState('PENDING_ADMIN_REVIEW');
@@ -18,7 +21,18 @@ export default function Prescriptions() {
 
     useEffect(() => {
         fetchPrescriptions();
-    }, []);
+
+        if (socket) {
+            socket.on('notification', (notif) => {
+                if (notif.type === 'prescription_alert' || notif.type === 'prescription_rejected') {
+                    fetchPrescriptions();
+                    toast(notif.message, { icon: '📄' });
+                }
+            });
+
+            return () => socket.off('notification');
+        }
+    }, [socket]);
 
     const fetchPrescriptions = async () => {
         try {
@@ -159,9 +173,14 @@ export default function Prescriptions() {
                                     </td>
                                     <td style={{ fontSize: 13 }}>{new Date(item.createdAt).toLocaleDateString()}</td>
                                     <td>
-                                        <span className="status-badge" style={{ background: style.bg, color: style.color, border: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <StatusIcon size={12} /> {item.status}
-                                        </span>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                            <span className="status-badge" style={{ background: style.bg, color: style.color, border: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                                <StatusIcon size={12} /> {item.status}
+                                            </span>
+                                            {item.extractedData?.handwritingClarity === 'POOR' && (
+                                                <span className="status-badge" style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid currentColor', fontSize: 9 }}>MESSY</span>
+                                            )}
+                                        </div>
                                     </td>
                                     <td>
                                         <button
@@ -226,16 +245,20 @@ export default function Prescriptions() {
                                 </p>
 
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
-                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.confidence > 0 ? 'rgba(34, 197, 94, 0.1)' : 'var(--bg-tertiary)', color: selectedItem.extractedData?.confidence > 0 ? '#22c55e' : 'var(--text-muted)', border: '1px solid currentColor' }}>Extraction</div>
-                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.detectedMedicines?.length > 0 ? 'rgba(34, 197, 94, 0.1)' : 'var(--bg-tertiary)', color: selectedItem.extractedData?.detectedMedicines?.length > 0 ? '#22c55e' : 'var(--text-muted)', border: '1px solid currentColor' }}>Match</div>
-                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.validationNotes?.includes('out of stock') ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)', color: selectedItem.extractedData?.validationNotes?.includes('out of stock') ? '#ef4444' : '#22c55e', border: '1px solid currentColor' }}>Stock</div>
-                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.validationNotes?.includes('OTC') ? 'rgba(245, 158, 11, 0.1)' : 'rgba(34, 197, 94, 0.1)', color: selectedItem.extractedData?.validationNotes?.includes('OTC') ? '#f59e0b' : '#22c55e', border: '1px solid currentColor' }}>Tag Check</div>
+                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.confidence > 75 ? 'rgba(34, 197, 94, 0.1)' : 'rgba(245, 158, 11, 0.1)', color: selectedItem.extractedData?.confidence > 75 ? '#22c55e' : '#f59e0b', border: '1px solid currentColor' }}>Vision: {selectedItem.extractedData?.confidence}%</div>
+                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.medicineValidation?.isValid ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: selectedItem.extractedData?.medicineValidation?.isValid ? '#22c55e' : '#ef4444', border: '1px solid currentColor' }}>Match: {selectedItem.extractedData?.medicineValidation?.reason || 'None'}</div>
+                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.handwritingClarity === 'POOR' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)', color: selectedItem.extractedData?.handwritingClarity === 'POOR' ? '#ef4444' : '#22c55e', border: '1px solid currentColor' }}>Handwriting: {selectedItem.extractedData?.handwritingClarity || 'N/A'}</div>
+                                    <div style={{ padding: '4px 8px', borderRadius: 6, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', background: selectedItem.extractedData?.validationNotes?.includes('Expired') ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.1)', color: selectedItem.extractedData?.validationNotes?.includes('Expired') ? '#ef4444' : '#22c55e', border: '1px solid currentColor' }}>Expiry</div>
                                 </div>
                             </div>
 
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                                 <div>
-                                    <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Patient</label>
+                                    <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Patient (Doc)</label>
+                                    <div style={{ fontWeight: 600 }}>{selectedItem.extractedData?.patientName || "N/A"}</div>
+                                </div>
+                                <div>
+                                    <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Account Profile</label>
                                     <div style={{ fontWeight: 600 }}>{selectedItem.userId?.name}</div>
                                 </div>
                                 <div>
@@ -251,6 +274,10 @@ export default function Prescriptions() {
                                     <div style={{ fontWeight: 600 }}>{new Date(selectedItem.validTill).toLocaleDateString()}</div>
                                 </div>
                                 <div style={{ gridColumn: 'span 2' }}>
+                                    <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Detected in Document</label>
+                                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 8, fontSize: 13 }}>
+                                        {selectedItem.extractedData?.detectedMedicines?.join(', ') || "None"}
+                                    </div>
                                     <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Dosage (Extracted)</label>
                                     <div style={{ fontWeight: 600, color: 'var(--brand)' }}>{selectedItem.extractedData?.dosage || "Not identified"}</div>
                                 </div>

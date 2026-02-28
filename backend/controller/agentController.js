@@ -29,14 +29,40 @@ exports.chatUpload = async (req, res) => {
 
     console.log(`Chat Upload: File received: ${file.originalname}, Path: ${file.path}`);
 
+    // 0. Context Awareness: Extract history if provided
+    let contextHistory = [];
     try {
-        // Get cart and candidate medicines
-        const cart = await Cart.findOne({ userId, status: 'PENDING' }).populate('items.medicineId');
-        const medicinesRequiringPresc = cart ? cart.items.filter(i => i.medicineId && i.medicineId.prescriptionRequired).map(i => i.medicineId) : [];
+        if (req.body.userHistory) {
+            contextHistory = JSON.parse(req.body.userHistory);
+        }
+    } catch (e) {
+        console.warn("Failed to parse history in upload:", e.message);
+    }
 
-        let candidates = medicinesRequiringPresc;
+    try {
+        // 1. Candidate Source Priority: History > Cart > Generic Store
+        const allPrescMeds = await Medicine.find({ prescriptionRequired: true });
+        let candidates = [];
+
+        // Check History for mentions
+        if (contextHistory.length > 0) {
+            const lastMessages = contextHistory.slice(-5).map(m => m.content.toLowerCase()).join(' ');
+            candidates = allPrescMeds.filter(m => lastMessages.includes(m.name.toLowerCase()));
+        }
+
+        // Check Cart if no history match
         if (candidates.length === 0) {
-            candidates = await Medicine.find({ prescriptionRequired: true }).limit(10);
+            const cart = await Cart.findOne({ userId, status: 'PENDING' }).populate('items.medicineId');
+            if (cart) {
+                candidates = cart.items
+                    .filter(i => i.medicineId && i.medicineId.prescriptionRequired)
+                    .map(i => i.medicineId);
+            }
+        }
+
+        // Fallback to top 10 store items
+        if (candidates.length === 0) {
+            candidates = allPrescMeds.slice(0, 10);
         }
 
         if (candidates.length === 0) {
@@ -46,7 +72,7 @@ exports.chatUpload = async (req, res) => {
             }
             return res.json({
                 agentResponse: {
-                    answer: "I couldn't find any medicines in our system that require a prescription. Please make sure you've added items to your cart first, or mention the medicine name.",
+                    answer: "I couldn't find any medicines in our system that require a prescription. Please make sure the medicine name is spelled correctly or that you've mentioning it in the chat.",
                     intent: 'UPLOAD_PRESCRIPTION'
                 }
             });
@@ -119,34 +145,68 @@ exports.chatUpload = async (req, res) => {
             analysis.detectedMedicines
         );
 
+        // Calculate Status & Rejection Notes
+        let finalStatus;
+        let finalNotes = analysis.validationNotes;
+
+        if (medicineValidation.isValid) {
+            finalStatus = analysis.status;
+        } else {
+            // Safety Catch: If AI missed it because of MESSY handwriting, let a human check before rejecting
+            if (analysis.handwritingClarity === 'POOR') {
+                finalStatus = 'PENDING_ADMIN_REVIEW';
+                finalNotes = `UNSURE: AI couldn't find ${targetMedicine.name} due to messy handwriting. Needs manual pharmacist check.`;
+            } else {
+                finalStatus = 'REJECTED';
+                finalNotes = `REJECTED: ${medicineValidation.reason}. ` +
+                    `Requested: ${targetMedicine.name}. ` +
+                    `Found in document: ${medicineValidation.detectedMedicines?.length > 0 ? medicineValidation.detectedMedicines.join(', ') : 'None'}`;
+            }
+        }
+
         // Create Prescription Record
         const imageUrl = `/uploads/${file.filename}`;
+        const validTillDate = (analysis.issuedDate && !isNaN(new Date(analysis.issuedDate).getTime()))
+            ? new Date(new Date(analysis.issuedDate).getTime() + 180 * 24 * 60 * 60 * 1000)
+            : new Date(Date.now() + 180 * 24 * 60 * 60 * 1000);
+
         const presc = new Prescription({
             userId,
             medicineId: targetMedicine._id,
-            status: medicineValidation.isValid ? analysis.status : 'REJECTED',
+            status: finalStatus,
             imageUrl,
             issuedBy: analysis.doctorName || "Extracted by OCR",
-            validTill: analysis.issuedDate ? new Date(new Date(analysis.issuedDate).setDate(new Date(analysis.issuedDate).getDate() + 180)) : new Date(Date.now() + 180 * 24 * 60 * 60 * 1000),
+            validTill: validTillDate,
             isReusable: targetMedicine.isChronic,
             extractedData: {
                 confidence: analysis.confidence,
+                handwritingClarity: analysis.handwritingClarity,
                 detectedMedicines: analysis.detectedMedicines,
+                patientName: analysis.patientName,
                 doctorName: analysis.doctorName,
+                hospitalAddress: analysis.hospitalAddress,
+                hospitalMobile: analysis.hospitalMobile,
                 issuedDate: analysis.issuedDate,
                 dosage: analysis.dosage,
-                validationNotes: analysis.validationNotes
+                validationNotes: finalNotes,
+                medicineValidation: medicineValidation // Critical for clinical cross-check
             }
         });
 
         await presc.save();
 
-        // Generate final context-aware response
-        let responseText = `I've processed the document. ${analysis.validationNotes}`;
-        if (analysis.status === 'PENDING_ADMIN_REVIEW') {
+        const preferredLanguage = req.body.preferredLanguage || "English";
+        let responseText = `I've processed the document. ${finalNotes}`;
+
+        if (finalStatus === 'PENDING_ADMIN_REVIEW') {
             responseText = `I've successfully scanned your prescription for ${targetMedicine.name}. It's now waiting for a quick final check by our pharmacist. You'll be notified once it's verified!`;
-        } else if (analysis.status === 'REJECTED') {
-            responseText = `I'm sorry, I couldn't accept this prescription. ${analysis.validationNotes}. Please try uploading a clearer copy.`;
+        } else if (finalStatus === 'REJECTED') {
+            responseText = `I'm sorry, I couldn't accept this prescription. ${finalNotes}. Please try uploading a clearer copy or ensure you're uploading the correct document for ${targetMedicine.name}.`;
+        }
+
+        // Translate final outcome for consistent multi-lingual experience
+        if (preferredLanguage.toLowerCase() !== 'english') {
+            responseText = await ConversationalAgent.translateMessage(responseText, preferredLanguage);
         }
 
         // Notify via socket with error handling
@@ -201,7 +261,7 @@ exports.chatUpload = async (req, res) => {
 };
 
 exports.chat = async (req, res) => {
-    const { userMessage, userHistory: chatHistory, sessionId } = req.body;
+    const { userMessage, userHistory: chatHistory, sessionId, preferredLanguage } = req.body;
     const userId = req.user.id;
 
     if (!userMessage) {
@@ -244,6 +304,7 @@ exports.chat = async (req, res) => {
             userPrescriptions,
             userCart || { items: [] },
             user?.name || "User",
+            preferredLanguage || "English",
             trace,
             sessionId
         );

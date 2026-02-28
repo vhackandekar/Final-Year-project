@@ -1,27 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-    Upload, FileText, CheckCircle2, AlertCircle,
-    Loader2, Sparkles, Clock, History, Search,
-    Eye, Calendar, ArrowRight, ShieldCheck, Trash2,
-    FileSearch, AlertTriangle, RefreshCw, X
+    FileText, CheckCircle2, AlertCircle,
+    Loader2, Sparkles, Search,
+    Eye, ArrowRight, ShieldCheck, Trash2,
+    FileSearch, AlertTriangle, RefreshCw, MessageSquare
 } from 'lucide-react';
 import { Card, Button, Badge, Toast } from '../Component/UI';
 import { medicineAPI, prescriptionAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
+import { useSocket } from '../context/SocketContext';
+
 const PrescriptionsPage = () => {
     const { user } = useAuth();
     const { theme } = useTheme();
+    const socket = useSocket();
 
     const [prescriptions, setPrescriptions] = useState([]);
-    const [medicines, setMedicines] = useState([]);
-    const [selectedMedicine, setSelectedMedicine] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
-    const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-    const [file, setFile] = useState(null);
-    const [isUploading, setIsUploading] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
 
     const [showToast, setShowToast] = useState(false);
@@ -39,52 +37,24 @@ const PrescriptionsPage = () => {
         }
     };
 
-    const fetchMedicines = async () => {
-        try {
-            const { data } = await medicineAPI.getAll();
-            setMedicines(data);
-        } catch (err) {
-            console.error("Failed to fetch medicines:", err);
-        }
-    };
 
     useEffect(() => {
         fetchPrescriptions();
-        fetchMedicines();
-    }, []);
 
-    const handleUpload = async (e) => {
-        e.preventDefault();
-        if (!selectedMedicine || !file) {
-            setToastMsg("Please search/select a medicine and attach a file.");
-            setToastType('error');
-            setShowToast(true);
-            return;
+        if (socket) {
+            socket.on('prescription_updated', (updatedPresc) => {
+                setPrescriptions(prev =>
+                    prev.map(p => p._id === updatedPresc._id ? updatedPresc : p)
+                );
+                setToastMsg(`Prescription for ${updatedPresc.medicineId?.name || 'Medication'} is now ${updatedPresc.status}`);
+                setToastType('info');
+                setShowToast(true);
+            });
+
+            return () => socket.off('prescription_updated');
         }
+    }, [socket]);
 
-        setIsUploading(true);
-        const formData = new FormData();
-        formData.append('userId', user.id);
-        formData.append('medicineId', selectedMedicine._id);
-        formData.append('prescription', file);
-
-        try {
-            await prescriptionAPI.upload(formData);
-            setToastMsg("Upload successful. Clinical verification started.");
-            setToastType('success');
-            setShowToast(true);
-            setFile(null);
-            setSelectedMedicine(null);
-            setSearchTerm('');
-            fetchPrescriptions();
-        } catch (err) {
-            setToastMsg(err.response?.data?.error || "Upload failed");
-            setToastType('error');
-            setShowToast(true);
-        } finally {
-            setIsUploading(false);
-        }
-    };
 
     const getStatusBadge = (status) => {
         switch (status) {
@@ -128,112 +98,29 @@ const PrescriptionsPage = () => {
             </div>
 
             <div className="grid lg:grid-cols-3 gap-8">
-                {/* 1. Upload Portal */}
-                <div className="lg:col-span-1">
-                    <Card className="sticky top-28 overflow-hidden bg-brand-card/50 backdrop-blur-md border hover:border-brand-primary/20 transition-all duration-500 shadow-xl shadow-brand-primary/5">
-                        <div className="flex items-center space-x-3 mb-6">
-                            <div className="p-2.5 bg-brand-primary/10 rounded-xl text-brand-primary">
-                                <Upload size={18} />
+                {/* 1. Chatbot Redirect Info - ALWAYS VISIBLE */}
+                <div className="lg:col-span-3">
+                    <Card className="bg-brand-primary/5 border-brand-primary/20 border-dashed p-6 flex flex-col md:flex-row items-center justify-between gap-6">
+                        <div className="flex items-center space-x-4">
+                            <div className="p-3 bg-brand-primary/10 rounded-2xl text-brand-primary">
+                                <MessageSquare size={24} />
                             </div>
-                            <h3 className="font-black text-[10px] uppercase tracking-[0.2em] opacity-60">Rapid Upload Portal</h3>
+                            <div>
+                                <h4 className="font-black text-lg text-brand-text-primary">New Upload Workflow</h4>
+                                <p className="text-sm opacity-60 text-brand-text-secondary">To upload a new prescription, please use the 📎 icon in the <strong>AI Pharmacist Chatbot</strong>. Our AI will automatically identify the medication and verify it in real-time.</p>
+                            </div>
                         </div>
-
-                        <form onSubmit={handleUpload} className="space-y-6">
-                            <div className="space-y-2 relative">
-                                <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">Search Medication</label>
-                                <div className="relative">
-                                    <input
-                                        type="text"
-                                        placeholder="Type medicine name..."
-                                        value={selectedMedicine ? selectedMedicine.name : searchTerm}
-                                        onChange={(e) => {
-                                            setSearchTerm(e.target.value);
-                                            setSelectedMedicine(null);
-                                            setIsDropdownOpen(true);
-                                        }}
-                                        onFocus={() => setIsDropdownOpen(true)}
-                                        className="w-full bg-brand-background border border-brand-border-color rounded-xl px-4 py-3.5 text-sm font-bold text-brand-text-primary outline-none focus:border-brand-primary/50 transition-all shadow-inner"
-                                    />
-                                    {selectedMedicine && (
-                                        <button
-                                            type="button"
-                                            onClick={() => { setSelectedMedicine(null); setSearchTerm(''); }}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-brand-hover-tint rounded-lg text-rose-500"
-                                        >
-                                            <X size={14} />
-                                        </button>
-                                    )}
-                                </div>
-
-                                {/* Custom Autocomplete Dropdown */}
-                                <AnimatePresence>
-                                    {isDropdownOpen && !selectedMedicine && searchTerm.length > 0 && (
-                                        <motion.div
-                                            initial={{ opacity: 0, y: -10 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, y: -10 }}
-                                            className="absolute z-50 w-full mt-2 bg-brand-card border border-brand-border-color rounded-2xl shadow-2xl max-h-60 overflow-y-auto backdrop-blur-xl"
-                                        >
-                                            {medicines.filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase())).length > 0 ? (
-                                                medicines
-                                                    .filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase()))
-                                                    .map(m => (
-                                                        <button
-                                                            key={m._id}
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setSelectedMedicine(m);
-                                                                setIsDropdownOpen(false);
-                                                            }}
-                                                            className="w-full text-left px-4 py-3 hover:bg-brand-primary/10 transition-colors flex items-center justify-between group"
-                                                        >
-                                                            <div className="flex flex-col">
-                                                                <span className="text-sm font-bold text-brand-text-primary">{m.name}</span>
-                                                                <span className="text-[10px] opacity-40 uppercase font-black">{m.category}</span>
-                                                            </div>
-                                                            <ArrowRight size={14} className="opacity-0 group-hover:opacity-100 -translate-x-2 group-hover:translate-x-0 transition-all text-brand-primary" />
-                                                        </button>
-                                                    ))
-                                            ) : (
-                                                <div className="p-4 text-center text-[10px] font-black uppercase opacity-20 tracking-widest">
-                                                    No medicines matched
-                                                </div>
-                                            )}
-                                        </motion.div>
-                                    )}
-                                </AnimatePresence>
-                            </div>
-
-                            <div className="space-y-2">
-                                <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">Document Source</label>
-                                <label className="group block cursor-pointer">
-                                    <input type="file" onChange={(e) => setFile(e.target.files[0])} className="hidden" accept="image/*,.pdf" />
-                                    <div className={`
-                                        w-full h-32 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center p-4 transition-all duration-300
-                                        ${file ? 'border-brand-primary bg-brand-primary/5 shadow-inner' : 'border-brand-border-color hover:border-brand-primary/30'}
-                                    `}>
-                                        <FileText size={20} className={file ? 'text-brand-primary animate-bounce' : 'opacity-20'} />
-                                        <span className="text-[10px] font-black uppercase tracking-widest mt-2 truncate w-full text-center">
-                                            {file ? file.name : 'Attach Prescription'}
-                                        </span>
-                                    </div>
-                                </label>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                className="w-full py-4 uppercase tracking-[0.2em] text-[10px] shadow-lg shadow-brand-primary/20"
-                                disabled={isUploading || !file}
-                                loading={isUploading}
-                            >
-                                Start Autonomous Scan
-                            </Button>
-                        </form>
+                        <Button
+                            onClick={() => window.location.href = '/chat'}
+                            className="whitespace-nowrap flex items-center gap-2 group"
+                        >
+                            Open Chatbot <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
+                        </Button>
                     </Card>
                 </div>
 
-                {/* 2. Verification History */}
-                <div className="lg:col-span-2 space-y-4">
+                {/* 2. Verification History - Full Width */}
+                <div className="lg:col-span-3 space-y-4">
                     {isLoading ? (
                         <div className="flex flex-col items-center justify-center py-20 space-y-4">
                             <Loader2 className="animate-spin text-brand-primary opacity-20" size={32} />

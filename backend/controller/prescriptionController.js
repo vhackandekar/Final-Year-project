@@ -40,7 +40,7 @@ exports.validatePrescription = async (req, res) => {
         // If validation data is missing, re-validate (for old prescriptions)
         if (!medicineValidation) {
             const medicine = await Medicine.findById(medicineId);
-            const isValidMedicine = extractedMedicines.some(med => 
+            const isValidMedicine = extractedMedicines.some(med =>
                 med.toLowerCase() === medicine.name.toLowerCase()
             );
 
@@ -132,8 +132,12 @@ async function processOCRTask(id, filePath) {
 
         presc.extractedData = {
             confidence: result.confidence,
+            handwritingClarity: result.handwritingClarity,
             detectedMedicines: result.detectedMedicines,
+            patientName: result.patientName,
             doctorName: result.doctorName,
+            hospitalAddress: result.hospitalAddress,
+            hospitalMobile: result.hospitalMobile,
             issuedDate: result.issuedDate,
             dosage: result.dosage,
             validationNotes: result.validationNotes,
