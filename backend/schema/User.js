@@ -5,7 +5,13 @@ const userSchema = new mongoose.Schema({
     email: { type: String, required: true, unique: true },
     phone: { type: String },
     password: { type: String, required: true },
-    role: { type: String, enum: ['USER', 'ADMIN'], default: 'USER' },
+    role: { type: String, enum: ['USER', 'ADMIN', 'PLATFORM_MONITOR'], default: 'USER' },
+    pharmacyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Pharmacy', default: null },
+    location: {
+        lat: { type: Number, default: 19.8885 },
+        lng: { type: Number, default: 74.4780 },
+        landmarkId: { type: String, default: 'bus-stand' }
+    },
     address1: { type: String },
     address2: { type: String },
     city: { type: String },

@@ -20,9 +20,14 @@ const fileFilter = (req, file, cb) => {
     cb(null, true);
 };
 
+const fs = require('fs');
+
 // Multer Config with file validation
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
+        if (!fs.existsSync('uploads/')) {
+            fs.mkdirSync('uploads/', { recursive: true });
+        }
         cb(null, 'uploads/');
     },
     filename: (req, file, cb) => {
@@ -64,6 +69,8 @@ const uploadHandler = (req, res, next) => {
 router.post('/chat', verifyToken, agentController.chat);
 router.post('/action-confirm', verifyToken, agentController.chatAction);
 router.post('/chat/upload', verifyToken, uploadHandler, agentController.chatUpload);
+router.post('/select-pharmacy', verifyToken, agentController.selectPharmacy);
+router.get('/nearby-hospitals', verifyToken, agentController.getNearbyHospitals);
 router.get('/logs', verifyToken, agentController.getLogs);
 
 module.exports = router;

@@ -2,7 +2,8 @@ const mongoose = require('mongoose');
 
 const notificationSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false },
-    recipientRole: { type: String, enum: ['USER', 'ADMIN'], default: 'USER' },
+    pharmacyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Pharmacy', default: null },
+    recipientRole: { type: String, enum: ['USER', 'ADMIN', 'PLATFORM_MONITOR'], default: 'USER' },
     type: {
         type: String,
         enum: ['refill', 'order', 'stock_alert', 'payment_failed', 'order_cancelled', 'payment', 'refund', 'prescription', 'prescription_alert', 'medicine_available'],

@@ -59,9 +59,15 @@ const OrderDetails = () => {
     { id: 'DELIVERED', icon: <CheckCircle2 size={18} />, label: 'Delivered' }
   ];
 
-  const currentStepIndex = steps.findIndex(step =>
-    step.id === order.status
-  );
+  const normalizedOrderStatus = (() => {
+    const s = String(order.status || '').toUpperCase();
+    if (s === 'IN_WAREHOUSE') return 'PROCESSING';
+    if (s === 'OUT_FOR_DELIVERY') return 'SHIPPED';
+    if (['FULFILLED', 'COMPLETED'].includes(s)) return 'DELIVERED';
+    return s;
+  })();
+
+  const currentStepIndex = steps.findIndex(step => step.id === normalizedOrderStatus);
 
   return (
     <div className="p-8 max-w-5xl mx-auto">
@@ -84,15 +90,20 @@ const OrderDetails = () => {
           >
             <div className="flex items-center justify-between mb-4">
               <h1 className="text-3xl font-black tracking-tight text-black dark:text-white">Order #{order._id.slice(-6).toUpperCase()}</h1>
-              <Badge variant={order.status === 'Cancelled' ? 'error' : 'success'}>
+              <Badge variant={order.status?.toUpperCase() === 'CANCELLED' ? 'error' : 'success'}>
                 {order.status}
               </Badge>
             </div>
-            <p className="text-sm opacity-60 dark:opacity-80 font-medium text-black dark:text-white/80">Placed on {new Date(order.orderDate).toLocaleDateString()} at {new Date(order.orderDate).toLocaleTimeString()}</p>
+            <p className="text-sm opacity-60 dark:opacity-80 font-medium text-black dark:text-white/80">
+              Placed on {new Date(order.orderDate).toLocaleDateString()} at {new Date(order.orderDate).toLocaleTimeString()}
+              {(order.pharmacyId?.name || order.pharmacySelectionLog?.selectedPharmacyName) && (
+                <span> · Pharmacy: <strong>{order.pharmacyId?.name || order.pharmacySelectionLog?.selectedPharmacyName}</strong></span>
+              )}
+            </p>
           </motion.div>
 
           {/* Status Timeline */}
-          {order.status !== 'Cancelled' && (
+          {!['CANCELLED', 'REJECTED'].includes(order.status?.toUpperCase()) && (
             <Card className="p-8">
               <div className="relative flex justify-between">
                 <div className="absolute top-1/2 left-0 w-full h-0.5 bg-black/5 -translate-y-1/2 z-0" />
@@ -135,18 +146,54 @@ const OrderDetails = () => {
                       💊
                     </div>
                     <div>
-                      <h4 className="font-bold text-lg text-black dark:text-white">{item.medicineId?.name || 'Unknown Medicine'}</h4>
+                      <h4 className="font-bold text-lg text-black dark:text-white">{item.medicineId?.name || item.medicineName || 'Unknown Medicine'}</h4>
                       <p className="text-xs opacity-40 dark:opacity-60 font-bold uppercase tracking-widest text-black dark:text-white">Qty: {item.quantity} units • {item.dosagePerDay}</p>
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="font-black text-lg text-brand-primary">${(item.medicineId?.price * item.quantity).toFixed(2)}</p>
-                    <p className="text-[10px] opacity-40 dark:opacity-60 font-bold text-black dark:text-white">${item.medicineId?.price} / unit</p>
+                    <p className="font-black text-lg text-brand-primary">₹{((item.price || item.medicineId?.price || 0) * item.quantity).toFixed(2)}</p>
+                    <p className="text-[10px] opacity-40 dark:opacity-60 font-bold text-black dark:text-white">₹{item.price || item.medicineId?.price || 0} / unit</p>
                   </div>
                 </div>
               ))}
             </div>
           </Card>
+          {/* Decision Trace & Pharmacy Selection (FR23, FR37) */}
+          {(order.decisionTrace?.length > 0 || order.pharmacySelectionLog?.selectedPharmacyName || order.rejectionReason) && (
+            <Card className="p-6 bg-white dark:bg-white/5 border-2 border-black/5 dark:border-white/10 space-y-4">
+              <h3 className="text-sm font-black uppercase tracking-widest flex items-center gap-2 text-black dark:text-white">
+                <ShieldCheck size={16} className="text-brand-primary" />
+                Decision Trace & Clinical Audit
+              </h3>
+              {order.pharmacySelectionLog?.selectedPharmacyName && (
+                <div className="p-3 rounded-xl bg-brand-primary/10 border border-brand-primary/20 text-xs">
+                  <span className="font-bold">Fulfilling Pharmacy:</span> {order.pharmacySelectionLog.selectedPharmacyName}
+                  {order.pharmacySelectionLog.distanceKm ? ` (${order.pharmacySelectionLog.distanceKm} km)` : ''}
+                  {order.pharmacySelectionLog.rankingExceptionReason ? ` — Note: ${order.pharmacySelectionLog.rankingExceptionReason}` : ''}
+                </div>
+              )}
+              {order.rejectionReason && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 text-xs font-bold">
+                  Rejection Reason: {order.rejectionReason}
+                </div>
+              )}
+              {order.decisionTrace?.length > 0 && (
+                <div className="space-y-2">
+                  {order.decisionTrace.map((t, i) => (
+                    <div key={i} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 flex items-start justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-black uppercase tracking-wider text-[10px] text-brand-primary">{t.step} · {t.status}</p>
+                        <p className="opacity-80 mt-0.5">{t.reason}</p>
+                      </div>
+                      <span className="text-[10px] opacity-40 whitespace-nowrap">
+                        {t.timestamp ? new Date(t.timestamp).toLocaleTimeString() : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
         </div>
 
         {/* Right Column: Summaries */}
@@ -159,7 +206,7 @@ const OrderDetails = () => {
             <div className="space-y-3 relative z-10">
               <div className="flex justify-between text-sm">
                 <span className="opacity-70 font-bold text-[10px] uppercase tracking-widest">Subtotal</span>
-                <span className="font-black">${order.totalAmount.toFixed(2)}</span>
+                <span className="font-black">₹{order.totalAmount.toFixed(2)}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className="opacity-70 font-bold text-[10px] uppercase tracking-widest">Shipping</span>
@@ -167,7 +214,7 @@ const OrderDetails = () => {
               </div>
               <div className="pt-4 border-t border-white/20 flex justify-between items-end">
                 <span className="font-black text-sm uppercase opacity-70">Payable Total</span>
-                <span className="font-black text-3xl">${order.totalAmount.toFixed(2)}</span>
+                <span className="font-black text-3xl">₹{order.totalAmount.toFixed(2)}</span>
               </div>
             </div>
             <div className="mt-8 pt-6 border-t border-white/20 flex items-center space-x-3 opacity-90 relative z-10">
@@ -189,17 +236,12 @@ const OrderDetails = () => {
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest opacity-40 dark:opacity-60 mb-1 text-black dark:text-white">Shipping Address</p>
                   <p className="text-sm font-bold leading-relaxed text-black dark:text-white/90">
-                    {order.userId ? (
-                      [
-                        order.userId.address1,
-                        order.userId.address2,
-                        order.userId.city,
-                        order.userId.state,
-                        order.userId.pin
-                      ].filter(Boolean).join(', ')
-                    ) : (
-                      'No address provided'
-                    )}
+                    {order.userId ? [
+                      order.userId.address,
+                      order.userId.city,
+                      order.userId.state,
+                      order.userId.phone
+                    ].filter(Boolean).join(', ') : 'No address provided'}
                   </p>
                 </div>
               </div>

@@ -42,21 +42,28 @@ export const getProfile = () => api.get('/auth/profile');
 export const updateProfile = (data) => api.put('/auth/profile', data);
 
 // DASHBOARD
-export const getDashboardStats = () => api.get('/admin/dashboard');
-export const getAnalytics = () => api.get('/admin/analytics');
-export const getActivity = () => api.get('/admin/activity');
-export const getInventoryDetails = () => api.get('/admin/inventory');
+export const getDashboardStats = (pharmacyId) => api.get('/admin/dashboard', { params: pharmacyId ? { pharmacyId } : {} });
+export const getAnalytics = (pharmacyId) => api.get('/admin/analytics', { params: pharmacyId ? { pharmacyId } : {} });
+export const getActivity = (pharmacyId) => api.get('/admin/activity', { params: pharmacyId ? { pharmacyId } : {} });
+export const getInventoryDetails = (pharmacyId) => api.get('/admin/inventory', { params: pharmacyId ? { pharmacyId } : {} });
 
 
 // MEDICINES
-export const getMedicines = () => api.get('/medicine');
+export const getMedicines = (pharmacyId) => api.get('/medicine', { params: pharmacyId ? { pharmacyId } : {} });
 export const addMedicine = (data) => api.post('/medicine/add', data);
 export const updateMedicine = (id, data) => api.put(`/medicine/update/${id}`, data);
 
 // ORDERS
-export const getAllOrders = () => api.get('/admin/orders');
-export const updateOrderStatus = (id, status) => api.put(`/admin/orders/${id}`, { status });
+export const getAllOrders = (pharmacyId) => api.get('/admin/orders', { params: pharmacyId ? { pharmacyId } : {} });
+export const updateOrderStatus = (id, status, reason) => api.put(`/admin/orders/${id}`, { status, reason });
+export const overrideOrderDecision = (id, action, reason) => api.post(`/admin/orders/${id}/override`, { action, reason });
 export const getUserOrderHistory = (userId) => api.get(`/order/history/${userId}`);
+
+// GOVERNANCE, THRESHOLDS & AUDIT LOGS
+export const getThresholds = (pharmacyId) => api.get('/admin/thresholds', { params: pharmacyId ? { pharmacyId } : {} });
+export const updateThresholds = (data) => api.put('/admin/thresholds', data);
+export const getAuditLogs = (pharmacyId) => api.get('/admin/audit-logs', { params: pharmacyId ? { pharmacyId } : {} });
+export const getPharmacies = () => api.get('/auth/pharmacies');
 
 // AGENT
 export const chatWithAgent = (userMessage) => api.post('/agent/chat', { userMessage });

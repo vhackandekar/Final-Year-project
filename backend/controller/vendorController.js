@@ -3,10 +3,23 @@ const PurchaseOrder = require('../schema/PurchaseOrder');
 const Medicine = require('../schema/Medicine');
 const InventoryLog = require('../schema/InventoryLog');
 const { sendEmail } = require('../utils/emailService');
+const { getPharmacyScope } = require('../middleware/auth');
+
+function isSamePharmacyAllowed(req, doc) {
+    if (req.user?.role === 'PLATFORM_MONITOR') return true;
+    if (req.user?.role === 'ADMIN' && req.user.pharmacyId && doc?.pharmacyId) {
+        return String(doc.pharmacyId) === String(req.user.pharmacyId);
+    }
+    return true;
+}
 
 exports.getVendors = async (req, res) => {
     try {
-        const vendors = await Vendor.find().populate('medicines');
+        const scope = getPharmacyScope(req);
+        const query = scope.pharmacyId
+            ? { $or: [{ pharmacyId: scope.pharmacyId }, { pharmacyId: null }] }
+            : scope;
+        const vendors = await Vendor.find(query).populate('medicines');
         res.json(vendors);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -15,7 +28,10 @@ exports.getVendors = async (req, res) => {
 
 exports.addVendor = async (req, res) => {
     try {
-        const vendor = new Vendor(req.body);
+        const pharmacyId = req.user?.role === 'ADMIN'
+            ? (req.user.pharmacyId || null)
+            : (req.body.pharmacyId || null);
+        const vendor = new Vendor({ ...req.body, pharmacyId });
         await vendor.save();
         res.status(201).json(vendor);
     } catch (error) {
@@ -25,7 +41,12 @@ exports.addVendor = async (req, res) => {
 
 exports.updateVendor = async (req, res) => {
     try {
-        const vendor = await Vendor.findByIdAndUpdate(req.params.id, req.body, { new: true });
+        const existing = await Vendor.findById(req.params.id);
+        if (!existing) return res.status(404).json({ error: 'Vendor not found' });
+        if (!isSamePharmacyAllowed(req, existing)) {
+            return res.status(403).json({ error: 'Access denied. Vendor belongs to another pharmacy.' });
+        }
+        const vendor = await Vendor.findByIdAndUpdate(req.params.id, req.body, { returnDocument: 'after' });
         res.json(vendor);
     } catch (error) {
         res.status(400).json({ error: error.message });
@@ -34,10 +55,12 @@ exports.updateVendor = async (req, res) => {
 
 exports.deleteVendor = async (req, res) => {
     try {
-        const vendor = await Vendor.findByIdAndDelete(req.params.id);
-        if (!vendor) {
-            return res.status(404).json({ error: 'Vendor not found' });
+        const existing = await Vendor.findById(req.params.id);
+        if (!existing) return res.status(404).json({ error: 'Vendor not found' });
+        if (!isSamePharmacyAllowed(req, existing)) {
+            return res.status(403).json({ error: 'Access denied. Vendor belongs to another pharmacy.' });
         }
+        await Vendor.findByIdAndDelete(req.params.id);
         res.json({ message: 'Vendor deleted successfully' });
     } catch (error) {
         console.error(`Error deleting vendor ${req.params.id}:`, error);
@@ -57,6 +80,9 @@ exports.addMedicineToVendor = async (req, res) => {
 
         const vendor = await Vendor.findById(id);
         if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
+        if (!isSamePharmacyAllowed(req, vendor)) {
+            return res.status(403).json({ error: 'Access denied. Vendor belongs to another pharmacy.' });
+        }
 
         const currentMeds = vendor.medicines || [];
         const newMedicines = [...new Set([...currentMeds.map(m => m.toString()), ...medicineIds])];
@@ -75,6 +101,9 @@ exports.removeMedicineFromVendor = async (req, res) => {
         const { id, medicineId } = req.params;
         const vendor = await Vendor.findById(id);
         if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
+        if (!isSamePharmacyAllowed(req, vendor)) {
+            return res.status(403).json({ error: 'Access denied. Vendor belongs to another pharmacy.' });
+        }
 
         const currentMeds = vendor.medicines || [];
         vendor.medicines = currentMeds.filter(m => m.toString() !== medicineId);
@@ -91,6 +120,9 @@ exports.getVendorMedicines = async (req, res) => {
     try {
         const vendor = await Vendor.findById(req.params.id).populate('medicines');
         if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
+        if (!isSamePharmacyAllowed(req, vendor)) {
+            return res.status(403).json({ error: 'Access denied. Vendor belongs to another pharmacy.' });
+        }
         res.json(vendor.medicines);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -99,7 +131,10 @@ exports.getVendorMedicines = async (req, res) => {
 
 exports.createPurchaseOrder = async (req, res) => {
     try {
-        const po = new PurchaseOrder(req.body);
+        const pharmacyId = req.user?.role === 'ADMIN'
+            ? (req.user.pharmacyId || null)
+            : (req.body.pharmacyId || null);
+        const po = new PurchaseOrder({ ...req.body, pharmacyId });
         await po.save();
 
         const fullPO = await PurchaseOrder.findById(po._id)
@@ -155,7 +190,8 @@ exports.createPurchaseOrder = async (req, res) => {
 
 exports.getPurchaseOrders = async (req, res) => {
     try {
-        const orders = await PurchaseOrder.find({ status: { $ne: 'Cancelled' } }).populate('vendorId').populate('items.medicineId');
+        const scope = getPharmacyScope(req);
+        const orders = await PurchaseOrder.find({ status: { $ne: 'Cancelled' }, ...scope }).populate('vendorId').populate('items.medicineId');
         res.json(orders);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -166,6 +202,9 @@ exports.cancelPurchaseOrder = async (req, res) => {
     try {
         const po = await PurchaseOrder.findById(req.params.id).populate('vendorId');
         if (!po) return res.status(404).json({ error: 'Purchase Order not found' });
+        if (!isSamePharmacyAllowed(req, po)) {
+            return res.status(403).json({ error: 'Access denied. Purchase Order belongs to another pharmacy.' });
+        }
         if (po.status === 'Delivered') return res.status(400).json({ error: 'Cannot cancel a delivered order' });
 
         po.status = 'Cancelled';
@@ -196,6 +235,9 @@ exports.receivePurchaseOrder = async (req, res) => {
     try {
         const po = await PurchaseOrder.findById(req.params.id);
         if (!po) return res.status(404).json({ error: 'Purchase Order not found' });
+        if (!isSamePharmacyAllowed(req, po)) {
+            return res.status(403).json({ error: 'Access denied. Purchase Order belongs to another pharmacy.' });
+        }
         if (po.status === 'Delivered') return res.status(400).json({ error: 'Order already marked as delivered.' });
         if (po.status === 'Cancelled') return res.status(400).json({ error: 'Cannot receive a cancelled order.' });
 
@@ -220,13 +262,18 @@ exports.receivePurchaseOrder = async (req, res) => {
 
 exports.generateAIDraftPO = async (req, res) => {
     try {
+        const scope = getPharmacyScope(req);
         const lowStockMedicines = await Medicine.find({
+            ...scope,
             $or: [{ $expr: { $lt: ["$stock", "$reorderLevel"] } }, { stock: { $lt: 20 } }]
         });
 
         if (lowStockMedicines.length === 0) return res.json({ message: "All inventory levels are optimal." });
 
-        const vendors = await Vendor.find({ status: 'Active' }).populate('medicines');
+        const vendorQuery = scope.pharmacyId
+            ? { status: 'Active', $or: [{ pharmacyId: scope.pharmacyId }, { pharmacyId: null }] }
+            : { status: 'Active' };
+        const vendors = await Vendor.find(vendorQuery).populate('medicines');
         if (vendors.length === 0) return res.status(404).json({ error: "No active vendors found." });
 
         const itemsToRestock = lowStockMedicines.map(m => ({

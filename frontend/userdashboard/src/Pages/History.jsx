@@ -1,21 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Package, Calendar, RefreshCcw, CheckCircle2,
   XCircle, Filter, Search, FileText, Download,
-  MoreVertical, ArrowRight
+  MoreVertical, ArrowRight, ExternalLink
 } from 'lucide-react';
 import { useOrders } from '../context/OrderContext';
 import { useChat } from '../context/ChatContext';
 import { Card, Badge, Button, Dropdown } from '../Component/UI';
 
 const HistoryPage = () => {
-  const { orders, loading } = useOrders();
+  const { orders, loading, fetchOrders } = useOrders();
   const { addMessageToActive } = useChat();
   const navigate = useNavigate();
   const [filter, setFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+
+  useEffect(() => {
+    if (fetchOrders) {
+      fetchOrders();
+    }
+  }, []);
 
   const handleReorder = (medicineName) => {
     const userMsg = {
@@ -29,40 +35,50 @@ const HistoryPage = () => {
   };
 
   const getStatusVariant = (status) => {
-    switch (status.toUpperCase()) {
+    const s = status?.toUpperCase();
+    switch (s) {
       case 'CONFIRMED': return 'success';
       case 'DELIVERED': return 'success';
       case 'COMPLETED': return 'success';
+      case 'FULFILLED': return 'success';
+      case 'IN_WAREHOUSE': return 'purple';
+      case 'PROCESSING': return 'purple';
+      case 'SHIPPED': return 'purple';
+      case 'PENDING': return 'warning';
       case 'CANCELLED': return 'error';
       case 'REJECTED': return 'error';
-      case 'FULFILLED': return 'success';
       default: return 'info';
     }
   };
 
   const filteredOrders = orders.filter(order => {
-    // History includes Fulfilled, Cancelled, and Rejected
-    const isHistory = ['FULFILLED', 'Cancelled', 'REJECTED', 'DELIVERED', 'COMPLETED'].includes(order.status);
-    if (!isHistory) return false;
+    const s = order.status?.toUpperCase() || '';
 
     // Status Filter
     const matchesFilter =
       filter === 'ALL' ||
-      (filter === 'DELIVERED' && (order.status === 'FULFILLED' || order.status === 'DELIVERED' || order.status === 'COMPLETED')) ||
-      (filter === 'CANCELLED' && order.status === 'Cancelled');
+      (filter === 'DELIVERED' && ['FULFILLED', 'DELIVERED', 'COMPLETED'].includes(s)) ||
+      (filter === 'CONFIRMED' && ['CONFIRMED', 'IN_WAREHOUSE', 'PROCESSING', 'SHIPPED', 'PENDING'].includes(s)) ||
+      (filter === 'CANCELLED' && ['CANCELLED', 'REJECTED'].includes(s));
 
     if (!matchesFilter) return false;
 
     // Search Filter
     const searchLower = searchTerm.toLowerCase();
+    const orderId = (order.id || '').toLowerCase();
+    const fullId = (order.fullId || '').toLowerCase();
+    const orderName = (order.name || '').toLowerCase();
+
     return (
-      order.id.toLowerCase().includes(searchLower) ||
-      order.name.toLowerCase().includes(searchLower)
+      orderId.includes(searchLower) ||
+      fullId.includes(searchLower) ||
+      orderName.includes(searchLower)
     );
   });
 
   const filterOptions = [
     { id: 'ALL', label: 'All Orders', icon: <Package size={14} /> },
+    { id: 'CONFIRMED', label: 'Active & Confirmed', icon: <RefreshCcw size={14} /> },
     { id: 'DELIVERED', label: 'Delivered', icon: <CheckCircle2 size={14} /> },
     { id: 'CANCELLED', label: 'Cancelled', icon: <XCircle size={14} /> },
   ];
@@ -72,6 +88,7 @@ const HistoryPage = () => {
       {/* Header Section */}
       <div className="flex flex-col space-y-3 border-b-2 border-brand-primary/10 pb-8">
         <h2 className="text-4xl font-black tracking-tight text-black dark:text-white">Order History</h2>
+        <p className="text-xs opacity-50 font-bold">Review all your previous orders, prescription refills, and fulfillment records.</p>
       </div>
 
       {/* Control Bar */}
@@ -114,6 +131,7 @@ const HistoryPage = () => {
                 <th className="px-6 py-4 text-left text-[11px] font-black uppercase tracking-[0.15em] opacity-40">Medicine</th>
                 <th className="px-6 py-4 text-left text-[11px] font-black uppercase tracking-[0.15em] opacity-40">Date</th>
                 <th className="px-6 py-4 text-left text-[11px] font-black uppercase tracking-[0.15em] opacity-40">Quantity</th>
+                <th className="px-6 py-4 text-left text-[11px] font-black uppercase tracking-[0.15em] opacity-40">Amount</th>
                 <th className="px-6 py-4 text-left text-[11px] font-black uppercase tracking-[0.15em] opacity-40">Status</th>
                 <th className="px-6 py-5 text-right text-[11px] font-black uppercase tracking-[0.15em] opacity-40">Actions</th>
               </tr>
@@ -127,10 +145,11 @@ const HistoryPage = () => {
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
-                      className="group transition-colors hover:bg-slate-50/30 dark:hover:bg-white/[0.01]"
+                      className="group transition-colors hover:bg-slate-50/30 dark:hover:bg-white/[0.01] cursor-pointer"
+                      onClick={() => navigate(`/orders/${order.fullId}`)}
                     >
                       <td className="px-6 py-5">
-                        <span className="font-black text-xs tracking-wider">
+                        <span className="font-black text-xs tracking-wider group-hover:text-brand-primary transition-colors">
                           <span className="opacity-20 font-medium mr-1 text-[10px]">#</span>
                           {order.id.toUpperCase()}
                         </span>
@@ -158,11 +177,16 @@ const HistoryPage = () => {
                         </span>
                       </td>
                       <td className="px-6 py-5">
+                        <span className="font-black text-xs text-brand-primary dark:text-white">
+                          ₹{order.price}
+                        </span>
+                      </td>
+                      <td className="px-6 py-5">
                         <Badge variant={getStatusVariant(order.status)} className="scale-90 origin-left">
                           {order.status}
                         </Badge>
                       </td>
-                      <td className="px-6 py-5 text-right">
+                      <td className="px-6 py-5 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end space-x-3">
                           <Button
                             variant="secondary"
@@ -173,16 +197,29 @@ const HistoryPage = () => {
                             <RefreshCcw size={10} className="mr-2" />
                             Reorder
                           </Button>
-                          <button className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 text-slate-400 group-hover:text-brand-primary transition-all">
-                            <Download size={16} />
+                          <button
+                            title="View Order Details"
+                            onClick={() => navigate(`/orders/${order.fullId}`)}
+                            className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/5 text-slate-400 group-hover:text-brand-primary transition-all"
+                          >
+                            <ArrowRight size={16} />
                           </button>
                         </div>
                       </td>
                     </motion.tr>
                   ))
+                ) : loading ? (
+                  <tr>
+                    <td colSpan="7" className="px-6 py-20 text-center">
+                      <div className="flex flex-col items-center justify-center space-y-4">
+                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-primary"></div>
+                        <p className="text-xs font-bold uppercase tracking-widest opacity-40">Loading order history...</p>
+                      </div>
+                    </td>
+                  </tr>
                 ) : (
                   <tr>
-                    <td colSpan="6" className="px-6 py-20 text-center">
+                    <td colSpan="7" className="px-6 py-20 text-center">
                       <div className="flex flex-col items-center justify-center space-y-4 opacity-20">
                         <Package size={56} />
                         <p className="text-sm font-black uppercase tracking-widest">No matching history found</p>

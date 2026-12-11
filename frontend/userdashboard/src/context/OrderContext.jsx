@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useAuth } from './AuthContext';
+import { useSocket } from './SocketContext';
 import { orderAPI, cartAPI, notificationAPI } from '../services/api';
 
 const OrderContext = createContext();
@@ -19,16 +20,24 @@ export const OrderProvider = ({ children }) => {
     setLoading(true);
     try {
       const { data } = await orderAPI.getHistory(user.id);
-      const formattedOrders = data.map(order => ({
-        id: order._id.substring(order._id.length - 6),
+      const formattedOrders = (data || []).map(order => ({
+        id: order._id ? order._id.substring(order._id.length - 6) : 'ORD',
         fullId: order._id,
-        name: order.items.map(i => i.medicineId?.name || "Medicine").join(", "),
-        dosage: order.items[0]?.dosagePerDay || "As directed",
-        qty: order.items.reduce((sum, i) => sum + i.quantity, 0),
-        price: order.totalAmount,
-        status: order.status, // Keep original status for logic, format in UI if needed
-        date: new Date(order.orderDate).toLocaleDateString(),
-        estimate: order.estimatedEndDate ? new Date(order.estimatedEndDate).toLocaleDateString() : 'Processing',
+        pharmacyId: order.pharmacyId?._id || order.pharmacyId || null,
+        pharmacyName: order.pharmacyId?.name || order.pharmacySelectionLog?.selectedPharmacyName || '',
+        name: (order.items && order.items.length > 0)
+          ? order.items.map(i => i.medicineId?.name || i.medicineName || "Medicine").join(", ")
+          : "Pharmacy Order",
+        dosage: order.items?.[0]?.dosagePerDay || order.items?.[0]?.dosage || "As directed",
+        qty: order.items?.reduce((sum, i) => sum + (i.quantity || 1), 0) || 1,
+        price: order.totalAmount || 0,
+        status: order.status || 'CONFIRMED',
+        paymentStatus: order.paymentStatus || 'Paid',
+        paymentMethod: order.paymentMethod || 'Online Payment',
+        date: new Date(order.orderDate || order.createdAt || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
+        rawDate: order.orderDate || order.createdAt || Date.now(),
+        estimate: order.estimatedEndDate ? new Date(order.estimatedEndDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '30-45 mins',
+        items: order.items || [],
         image: '💊'
       }));
       setOrders(formattedOrders);
@@ -57,15 +66,18 @@ export const OrderProvider = ({ children }) => {
     try {
       const { data } = await cartAPI.get();
       if (data && data.items) {
-        const mappedCart = data.items.map(item => ({
-          id: item.medicineId._id,
-          dbId: item._id,
-          name: item.medicineId.name,
-          price: item.medicineId.price,
-          qty: item.quantity,
-          dosage: item.medicineId.description || item.medicineId.dosage || 'Pharmacist pick',
-          image: '💊' // In future, use item.medicineId.image
-        }));
+        const mappedCart = data.items
+          .filter(item => Boolean(item.medicineId))
+          .map(item => ({
+            id: item.medicineId._id,
+            dbId: item._id,
+            pharmacyId: item.medicineId.pharmacyId || null,
+            name: item.medicineId.name,
+            price: item.medicineId.price,
+            qty: item.quantity,
+            dosage: item.medicineId.description || item.medicineId.dosage || 'Pharmacist pick',
+            image: '💊'
+          }));
         setCart(mappedCart);
       }
     } catch (error) {
@@ -109,10 +121,11 @@ export const OrderProvider = ({ children }) => {
       fetchCart();
       fetchNotifications();
 
-      // Poll for new notifications every 10 seconds to keep UI "Real-time"
+      // Poll as a fallback every 60 seconds (instead of 10s now that we have sockets)
       interval = setInterval(() => {
         fetchNotifications();
-      }, 10000);
+        fetchOrders(); // Sync history
+      }, 60000);
     } else {
       setOrders([]);
       setCart([]);
@@ -120,6 +133,35 @@ export const OrderProvider = ({ children }) => {
     }
     return () => clearInterval(interval);
   }, [user]);
+
+  // 🚀 Real-time Synchronization via Socket.IO
+  const socket = useSocket?.();
+  useEffect(() => {
+    if (socket && user?.id) {
+      // Listen for any system notification
+      const handleBroadcast = (notif) => {
+        console.log("🔔 Real-time Notification Received:", notif);
+        setNotifications(prev => [notif, ...prev]);
+        // Also refresh stats if needed
+      };
+
+      // Listen for order status changes (to update history view)
+      const handleOrderConfirmed = () => {
+        console.log("📦 Order Confirmed - Refreshing History");
+        fetchOrders();
+      };
+
+      socket.on('notification', handleBroadcast);
+      socket.on('order_confirmed', handleOrderConfirmed);
+      socket.on('order_status_updated', handleOrderConfirmed);
+
+      return () => {
+        socket.off('notification', handleBroadcast);
+        socket.off('order_confirmed', handleOrderConfirmed);
+        socket.off('order_status_updated', handleOrderConfirmed);
+      };
+    }
+  }, [socket, user]);
 
   const [stats, setStats] = useState({
     activeOrders: 0,
@@ -141,12 +183,18 @@ export const OrderProvider = ({ children }) => {
     try {
       const response = await orderAPI.place({
         userId: user.id,
-        items: Array.isArray(orderData.items) ? orderData.items : [{
-          medicineId: orderData.medicineId || orderData.id,
+        pharmacyId: orderData.pharmacyId || undefined,
+        isRefillOrder: Boolean(orderData.isRefillOrder),
+        items: Array.isArray(orderData.items) ? orderData.items.map(i => ({
+          medicineId: i.medicineId?._id || i.medicineId || i.id,
+          quantity: i.quantity || 1,
+          dosagePerDay: i.dosagePerDay || i.dosage || 'Standard'
+        })) : [{
+          medicineId: orderData.medicineId?._id || orderData.medicineId || orderData.id,
           quantity: orderData.qty || 1,
           dosagePerDay: orderData.dosage || 'Standard'
         }],
-        totalAmount: orderData.price * (orderData.qty || 1)
+        totalAmount: orderData.totalAmount || (orderData.price * (orderData.qty || 1))
       });
       fetchOrders();
       return response.data;
@@ -156,9 +204,20 @@ export const OrderProvider = ({ children }) => {
     }
   };
 
-  const reorder = (orderId) => {
-    const orderToReorder = orders.find(o => o.id === orderId);
-    if (orderToReorder) placeOrder(orderToReorder);
+  const reorder = async (orderId) => {
+    const orderToReorder = orders.find(o => o.id === orderId || o.fullId === orderId);
+    if (!orderToReorder) return;
+    try {
+      await placeOrder({
+        ...orderToReorder,
+        pharmacyId: orderToReorder.pharmacyId || undefined,
+        isRefillOrder: true,
+        totalAmount: orderToReorder.price
+      });
+      alert("Refill order placed cleanly through safety & stock gates!");
+    } catch (error) {
+      alert(error.response?.data?.error || "Could not place refill order.");
+    }
   };
 
   const addToCart = async (medicine) => {

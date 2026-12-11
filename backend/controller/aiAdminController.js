@@ -5,72 +5,120 @@ const Vendor = require('../schema/Vendor');
 const PurchaseOrder = require('../schema/PurchaseOrder');
 const mongoose = require('mongoose');
 const { GoogleGenerativeAI } = require("@google/generative-ai");
+const Groq = require("groq-sdk");
+const { getPharmacyScope } = require('../middleware/auth');
+const { searchTavily } = require('../utils/webSearchHelper');
 
 // Helper to format currency
 const formatCurrency = (val) => `₹${Number(val).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-// Initialize Gemini
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+// Initialize Gemini & Groq
+const genAI = process.env.GEMINI_API_KEY ? new GoogleGenerativeAI(process.env.GEMINI_API_KEY) : null;
+const groq = process.env.GROQ_API_KEY ? new Groq({ apiKey: process.env.GROQ_API_KEY }) : null;
+
 
 exports.processAIChat = async (req, res) => {
     try {
-        const { message } = req.body;
+        const { message, history = [] } = req.body;
         const query = message.toLowerCase();
+        const scope = getPharmacyScope(req);
 
         // 1. Check for hardcoded structured triggers first for speed and reliability
-        if (query.includes('monthly report')) return res.json(await generateMonthlyReport());
-        if (query.includes('yearly report')) return res.json(await generateYearlyReport());
-        if (query.includes('recent orders')) return res.json(await getRecentOrders());
-        if (query.includes('profit analysis')) return res.json(await generateProfitAnalysis());
-        if (query.includes('low stock')) return res.json(await getLowStock());
-        if (query.includes('top selling medicines') || query.includes('top selling medicine')) return res.json(await getTopSellingMedicines(true));
-        if (query.includes('monthly revenue trend') || query.includes('revenue trend')) return res.json(await getMonthlyRevenueTrend());
-        if (query.includes('order status distribution') || query.includes('order status')) return res.json(await getOrderStatusDistribution());
-        if (query.includes('yearly growth')) return res.json(await getYearlyGrowth());
-        if (query.includes('profit comparison')) return res.json(await getProfitComparison());
-        if (query.includes('order low stock medicines') || query.includes('restock')) return res.json(await handleAIRestockDraft());
+        if (query.includes('monthly report')) return res.json(await generateMonthlyReport(scope));
+        if (query.includes('yearly report')) return res.json(await generateYearlyReport(scope));
+        if (query.includes('recent orders')) return res.json(await getRecentOrders(scope));
+        if (query.includes('profit analysis')) return res.json(await generateProfitAnalysis(scope));
+        if (query.includes('low stock')) return res.json(await getLowStock(scope));
+        if (query.includes('top selling medicines') || query.includes('top selling medicine')) return res.json(await getTopSellingMedicines(true, scope));
+        if (query.includes('monthly revenue trend') || query.includes('revenue trend')) return res.json(await getMonthlyRevenueTrend(scope));
+        if (query.includes('order status distribution') || query.includes('order status')) return res.json(await getOrderStatusDistribution(scope));
+        if (query.includes('yearly growth')) return res.json(await getYearlyGrowth(scope));
+        if (query.includes('profit comparison')) return res.json(await getProfitComparison(scope));
+        if (query.includes('order low stock medicines') || query.includes('restock')) return res.json(await handleAIRestockDraft(scope));
 
         if (query.includes('audit todays performance') || query.includes('audit today')) {
-            const rep = await generateMonthlyReport();
+            const rep = await generateMonthlyReport(scope);
             rep.content = "## Today's Performance Audit\n" + rep.content;
             return res.json(rep);
         }
 
         // 2. Intelligence: Handle natural language updates (innovation!)
         if (query.includes('update') && (query.includes('cost') || query.includes('price'))) {
-            return res.json(await handleAIUpdate(message));
+            return res.json(await handleAIUpdate(message, scope));
         }
 
-
-
         // 2. If not a direct trigger, use Gemini for intelligent response
-        const systemContext = await getSystemContext();
-        const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+        const systemContext = await getSystemContext(scope);
+        const recentTurns = Array.isArray(history)
+            ? history.filter(h => h && h.content).slice(-10).map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: String(h.content).slice(0, 800) }))
+            : [];
+        const readableAdminHistory = recentTurns.length > 0
+            ? recentTurns.map(t => `${t.role === 'user' ? 'Admin' : 'AI Chat'}: ${t.content}`).join('\n')
+            : 'No prior messages.';
+
+        const needsWebSearch = /(schedule\s*h|cdsco|gst|regulation|guideline|compliance|market|trend|outbreak|news|who|fda|policy|dpco|price\s*cap|search\s*online|web\s*search)/i.test(query);
+        const tavilyRes = needsWebSearch ? await searchTavily(`India pharmacy ${message}`, { maxResults: 3 }) : null;
+        const webContextBlock = tavilyRes
+            ? `\n            External Web Search Context (for regulatory/compliance/market info only):\n            ${JSON.stringify({ answer: tavilyRes.answer, sources: tavilyRes.results }, null, 2)}\n`
+            : '';
 
         const prompt = `
             You are "AI Chat", the Pharmacy Admin Intelligence system for an Autonomous Pharmacy.
             You have access to the following real-time system data:
             ${JSON.stringify(systemContext, null, 2)}
+            ${webContextBlock}
+
+            Recent Conversation Context:
+            ${readableAdminHistory}
 
             Guidelines:
-            - Use Markdown for formatting (headers, bullets).
-            - Always think like a business consultant/admin assistant.
-            - If the user asks for things you can't do, explain your capabilities.
+            - Use clean Markdown for formatting (headers, bullets).
+            - STRICT GROUNDING RULE: Only cite numbers, revenue, stock levels, and medicine names explicitly present in the real-time system data above. Never invent figures or estimate unavailable data. Use External Web Search Context only for regulatory/compliance/market topics when provided.
+            - NEVER claim an inventory/price change succeeded unless the user explicitly triggers a cost update command handled by the system.
             - Your current capabilities include: Monthly/Yearly reports, Profit analysis (MTD/YTD), Low stock alerts, Revenue trends, and Top selling medicines.
-            - UNIQUE FEATURE: You can now update cost prices! Example: "Update the cost price of paracetamol to 45" or "Change Dolo cost to 12".
-            - Keep responses professional and data-driven.
+            - Supported price update phrasing: "Update the cost price of paracetamol to 45".
+            - Keep responses concise, accurate, and data-driven.
 
             User Message: "${message}"
             
             Response:
         `;
 
-        const result = await model.generateContent(prompt);
-        let aiResponse = result.response.text();
+        let aiResponse = "";
+        // 1. Primary: Groq LPU (Sub-second response)
+        if (groq) {
+            const groqModels = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"];
+            for (const gm of groqModels) {
+                try {
+                    const comp = await groq.chat.completions.create({
+                        messages: [
+                            { role: "system", content: "You are AI Chat, the Pharmacy Admin Intelligence system. Remember prior turns, cite ONLY numbers from the provided JSON context, and never claim database updates occurred." },
+                            ...recentTurns,
+                            { role: "user", content: prompt }
+                        ],
+                        model: gm,
+                        temperature: 0.1
+                    });
+                    aiResponse = comp.choices[0]?.message?.content || "";
+                    if (aiResponse) break;
+                } catch (e) {
+                    // Failover to next Groq model
+                }
+            }
+        }
 
-        // Extra check: if the AI *thinks* it updated something but didn't trigger handleAIUpdate
-        if (aiResponse.toLowerCase().includes('successfully updated') && !query.includes('update')) {
-            // Just safety check
+        // 2. Secondary: Gemini 2.5 Flash Fallback
+        if (!aiResponse && genAI) {
+            try {
+                const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+                const result = await model.generateContent({
+                    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                    generationConfig: { temperature: 0.1 }
+                });
+                aiResponse = result.response.text();
+            } catch (geminiErr) {
+                console.warn("Gemini fallback notice:", geminiErr.message);
+            }
         }
 
         res.json({
@@ -87,18 +135,20 @@ exports.processAIChat = async (req, res) => {
     }
 };
 
-async function getSystemContext() {
+async function getSystemContext(scope = {}) {
     try {
         const [totalMedicines, lowStock, totalOrders, recentSales, allMedNames] = await Promise.all([
-            Medicine.countDocuments(),
-            Medicine.countDocuments({ $expr: { $lt: ["$stock", "$reorderLevel"] } }),
-            Order.countDocuments(),
-            Order.find().sort({ orderDate: -1 }).limit(5).select('totalAmount status orderDate'),
-            Medicine.find().select('name costPrice price stock')
+            Medicine.countDocuments(scope),
+            Medicine.countDocuments({ ...scope, $expr: { $lt: ["$stock", "$reorderLevel"] } }),
+            Order.countDocuments(scope),
+            Order.find(scope).sort({ orderDate: -1 }).limit(5).select('totalAmount status orderDate'),
+            Medicine.find(scope).select('name costPrice price stock')
         ]);
 
         // Get total revenue for context
+        const matchStage = scope.pharmacyId ? [{ $match: { pharmacyId: new mongoose.Types.ObjectId(scope.pharmacyId) } }] : [];
         const revenueData = await Order.aggregate([
+            ...matchStage,
             { $group: { _id: null, total: { $sum: "$totalAmount" } } }
         ]);
 
@@ -125,12 +175,11 @@ async function getSystemContext() {
     }
 }
 
-async function handleAIUpdate(message) {
+async function handleAIUpdate(message, scope = {}) {
     try {
-        const medicines = await Medicine.find().select('name');
+        const medicines = await Medicine.find(scope).select('name');
         const medNames = medicines.map(m => m.name).join(', ');
 
-        const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
         const prompt = `
             Analyze this user request: "${message}"
             Extract the Medicine Name and the New Cost Price.
@@ -142,12 +191,37 @@ async function handleAIUpdate(message) {
             {"found": false}
         `;
 
-        const result = await model.generateContent(prompt);
-        const text = result.response.text().replace(/```json|```/g, '').trim();
-        const data = JSON.parse(text);
+        let data = null;
+        if (groq) {
+            const groqModels = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"];
+            for (const gm of groqModels) {
+                try {
+                    const comp = await groq.chat.completions.create({
+                        messages: [{ role: "user", content: prompt }],
+                        model: gm,
+                        temperature: 0,
+                        response_format: { type: "json_object" }
+                    });
+                    const cleaned = comp.choices[0].message.content.replace(/```json|```/g, '').trim();
+                    data = JSON.parse(cleaned);
+                    if (data) break;
+                } catch (e) {}
+            }
+        }
 
-        if (data.found && data.medicineName && data.newCost) {
-            const med = await Medicine.findOne({ name: data.medicineName });
+        if (!data && genAI) {
+            try {
+                const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+                const result = await model.generateContent(prompt);
+                const text = result.response.text().replace(/```json|```/g, '').trim();
+                data = JSON.parse(text);
+            } catch (geminiErr) {
+                console.warn("Gemini price update fallback notice:", geminiErr.message);
+            }
+        }
+
+        if (data?.found && data.medicineName && Number(data.newCost) > 0) {
+            const med = await Medicine.findOne({ ...scope, name: data.medicineName });
             if (med) {
                 const oldCost = med.costPrice;
                 med.costPrice = Number(data.newCost);
@@ -174,9 +248,10 @@ async function handleAIUpdate(message) {
     }
 }
 
-async function handleAIRestockDraft() {
+async function handleAIRestockDraft(scope = {}) {
     try {
         const lowStockMedicines = await Medicine.find({
+            ...scope,
             $expr: { $lt: ["$stock", "$reorderLevel"] }
         });
 
@@ -227,18 +302,19 @@ async function handleAIRestockDraft() {
 
 // EXISTING FUNCTIONS (UNCHANGED logic, but included for complete file rewrite)
 
-async function generateMonthlyReport() {
+async function generateMonthlyReport(scope = {}) {
     const startOfMonth = new Date();
     startOfMonth.setDate(1);
     startOfMonth.setHours(0, 0, 0, 0);
 
     const orders = await Order.find({
+        ...scope,
         orderDate: { $gte: startOfMonth },
         status: { $nin: [/rejected/i, /cancelled/i] }
     }).populate('items.medicineId');
 
     const totalOrders = orders.length;
-    const totalAllTimeOrders = await Order.countDocuments();
+    const totalAllTimeOrders = await Order.countDocuments(scope);
     const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
 
     let totalCOGS = 0;
@@ -257,8 +333,9 @@ async function generateMonthlyReport() {
     const netProfit = totalRevenue - totalCOGS;
     const profitMargin = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
 
-    const pendingOrders = await Order.countDocuments({ status: 'Placed', orderDate: { $gte: startOfMonth } });
+    const pendingOrders = await Order.countDocuments({ ...scope, status: 'PENDING', orderDate: { $gte: startOfMonth } });
     const lowStockAlerts = await Medicine.countDocuments({
+        ...scope,
         $expr: { $lt: ["$stock", "$reorderLevel"] }
     });
 
@@ -292,12 +369,13 @@ async function generateMonthlyReport() {
     return { role: 'agent', content, type: 'report' };
 }
 
-async function generateYearlyReport() {
+async function generateYearlyReport(scope = {}) {
     const startOfYear = new Date();
     startOfYear.setMonth(0, 1);
     startOfYear.setHours(0, 0, 0, 0);
 
     const orders = await Order.find({
+        ...scope,
         orderDate: { $gte: startOfYear },
         status: { $nin: [/rejected/i, /cancelled/i] }
     }).populate('items.medicineId');
@@ -347,8 +425,8 @@ async function generateYearlyReport() {
     return { role: 'agent', content, type: 'report' };
 }
 
-async function getRecentOrders() {
-    const orders = await Order.find()
+async function getRecentOrders(scope = {}) {
+    const orders = await Order.find(scope)
         .populate('userId', 'name')
         .sort({ orderDate: -1 })
         .limit(5);
@@ -369,12 +447,13 @@ async function getRecentOrders() {
     return { role: 'agent', content, type: 'list' };
 }
 
-async function generateProfitAnalysis() {
+async function generateProfitAnalysis(scope = {}) {
     const orders = await Order.find({
+        ...scope,
         status: { $nin: [/rejected/i, /cancelled/i] }
     }).populate('items.medicineId');
 
-    const totalAllTimeOrders = await Order.countDocuments();
+    const totalAllTimeOrders = await Order.countDocuments(scope);
     const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.totalAmount) || 0), 0);
 
     let totalCOGS = 0;
@@ -409,9 +488,9 @@ async function generateProfitAnalysis() {
     return { role: 'agent', content, type: 'analysis' };
 }
 
-async function getLowStock() {
+async function getLowStock(scope = {}) {
     const threshold = 10;
-    const medicines = await Medicine.find({ stock: { $lt: threshold } });
+    const medicines = await Medicine.find({ ...scope, stock: { $lt: threshold } });
 
     let content = `## Low Stock Inventory Report\n\n`;
     medicines.forEach(m => {
@@ -430,8 +509,8 @@ async function getLowStock() {
     return { role: 'agent', content, type: 'alert' };
 }
 
-async function getTopSellingMedicines(isChart = false) {
-    const orders = await Order.find().populate('items.medicineId');
+async function getTopSellingMedicines(isChart = false, scope = {}) {
+    const orders = await Order.find(scope).populate('items.medicineId');
     const sales = {};
 
     orders.forEach(o => {
@@ -479,11 +558,11 @@ async function getTopSellingMedicines(isChart = false) {
     return { role: 'agent', content, type: 'ranking' };
 }
 
-async function getMonthlyRevenueTrend() {
+async function getMonthlyRevenueTrend(scope = {}) {
     const startOfYear = new Date();
     startOfYear.setMonth(0, 1);
 
-    const orders = await Order.find({ orderDate: { $gte: startOfYear } });
+    const orders = await Order.find({ ...scope, orderDate: { $gte: startOfYear } });
     const monthlyRevenue = new Array(12).fill(0);
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -508,11 +587,11 @@ async function getMonthlyRevenueTrend() {
     };
 }
 
-async function getOrderStatusDistribution() {
+async function getOrderStatusDistribution(scope = {}) {
     const allowedStatuses = ['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'];
 
     // Fetch all relevant orders to process grouping manually for accuracy
-    const orders = await Order.find().select('status');
+    const orders = await Order.find(scope).select('status');
 
     const counts = {};
     allowedStatuses.forEach(s => counts[s] = 0);
@@ -545,11 +624,11 @@ async function getOrderStatusDistribution() {
     };
 }
 
-async function getYearlyGrowth() {
+async function getYearlyGrowth(scope = {}) {
     const startOfYear = new Date();
     startOfYear.setMonth(0, 1);
 
-    const orders = await Order.find({ orderDate: { $gte: startOfYear } });
+    const orders = await Order.find({ ...scope, orderDate: { $gte: startOfYear } });
     const cumulativeRevenue = [];
     let runningTotal = 0;
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -577,11 +656,11 @@ async function getYearlyGrowth() {
     };
 }
 
-async function getProfitComparison() {
+async function getProfitComparison(scope = {}) {
     const startOfMonth = new Date();
     startOfMonth.setDate(1);
 
-    const orders = await Order.find({ orderDate: { $gte: startOfMonth } }).populate('items.medicineId');
+    const orders = await Order.find({ ...scope, orderDate: { $gte: startOfMonth } }).populate('items.medicineId');
     let totalRevenue = 0;
     let totalCOGS = 0;
 

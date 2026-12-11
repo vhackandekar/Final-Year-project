@@ -59,8 +59,12 @@ export default function AdminAIChat() {
 
         try {
             const token = localStorage.getItem('token');
+            const history = messages
+                .filter(m => m?.content)
+                .slice(-10)
+                .map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }));
             const res = await axios.post(`${API_URL}/admin/ai-chat`,
-                { message: messageText },
+                { message: messageText, history },
                 { headers: { Authorization: `Bearer ${token}` } }
             );
 

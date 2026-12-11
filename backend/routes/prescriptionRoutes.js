@@ -19,9 +19,14 @@ const fileFilter = (req, file, cb) => {
     cb(null, true);
 };
 
+const fs = require('fs');
+
 // Multer Config with file validation
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
+        if (!fs.existsSync('uploads/')) {
+            fs.mkdirSync('uploads/', { recursive: true });
+        }
         cb(null, 'uploads/');
     },
     filename: (req, file, cb) => {

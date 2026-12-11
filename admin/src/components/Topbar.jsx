@@ -2,9 +2,9 @@ import { useState, useEffect, useRef } from 'react';
 import { Search, Bell, Moon, Sun, ShoppingCart, AlertTriangle, User, Settings, LogOut, ChevronDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { getAdminNotifications, getAllOrders, getMedicines, markNotificationRead, markAllNotificationsRead } from '../utils/api';
+import { getAdminNotifications, markNotificationRead, markAllNotificationsRead } from '../utils/api';
 import { Link, useNavigate } from 'react-router-dom';
-import { io } from 'socket.io-client';
+import { createAdminSocket } from '../utils/socketHelper';
 
 export default function Topbar() {
   const { user, logout } = useAuth();
@@ -22,8 +22,7 @@ export default function Topbar() {
     fetchNotifications();
 
     // Socket: Listen for real-time notifications
-    const socket = io(import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000');
-    socket.emit('join', { role: 'ADMIN' });
+    const socket = createAdminSocket();
 
     socket.on('notification', fetchNotifications);
     socket.on('stock_alert', fetchNotifications);
@@ -68,24 +67,26 @@ export default function Topbar() {
     try {
       setLoading(true);
       try {
-        const [notifsRes, ordersRes, medicinesRes] = await Promise.all([
-          getAdminNotifications().catch(() => ({ data: [] })),
-          getAllOrders().catch(() => ({ data: [] })),
-          getMedicines().catch(() => ({ data: [] }))
-        ]);
-
+        const notifsRes = await getAdminNotifications().catch(() => ({ data: [] }));
         const allNotifs = [];
 
         // 1. Add Real DB Notifications
         (notifsRes.data || []).forEach(notif => {
+          const titleMap = {
+            refill: 'Refill Alert',
+            order: 'Order Update',
+            stock_alert: 'Low Stock Alert',
+            prescription: 'Prescription Update',
+            prescription_alert: 'Prescription Review Needed'
+          };
           allNotifs.push({
             id: notif._id,
             type: notif.type,
-            title: notif.type === 'refill' ? 'Refill Alert' : (notif.type === 'order' ? 'Order Update' : (notif.type === 'stock_alert' ? 'Low Stock Alert' : (notif.type === 'prescription' ? 'Prescription Update' : 'System Alert'))),
+            title: titleMap[notif.type] || 'System Alert',
             message: notif.message,
             time: new Date(notif.sentAt || notif.createdAt),
             icon: notif.type === 'refill' ? User : (notif.type === 'order' ? ShoppingCart : AlertTriangle),
-            link: notif.type === 'refill' ? '/refill-alerts' : (notif.type === 'stock_alert' ? '/inventory' : '/orders'),
+            link: notif.type === 'refill' ? '/refill-alerts' : (notif.type === 'stock_alert' ? '/inventory' : (notif.type === 'prescription_alert' || notif.type === 'prescription' ? '/prescriptions' : '/orders')),
             unread: !notif.isRead,
             isReal: true
           });
@@ -108,8 +109,7 @@ export default function Topbar() {
   const unreadCount = notifications.filter(n => n.unread).length;
 
   const markAsRead = async (notif) => {
-    // Optimistic update
-    setNotifications(prev => prev.map(n => n.id === notif.id ? { ...n, unread: false } : n));
+    setNotifications(prev => prev.filter(n => n.id !== notif.id));
 
     if (notif.isReal) {
       try {
@@ -119,8 +119,7 @@ export default function Topbar() {
   };
 
   const markAllAsRead = async () => {
-    // Optimistic update
-    setNotifications(prev => prev.map(n => ({ ...n, unread: false })));
+    setNotifications([]);
 
     try {
       await markAllNotificationsRead({ role: 'ADMIN' });

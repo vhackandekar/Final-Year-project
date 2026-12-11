@@ -10,5 +10,7 @@ router.put('/profile', verifyToken, authController.updateProfile);
 router.post('/send-otp', authController.sendOTP);
 router.post('/verify-otp', authController.verifyOTP);
 router.post('/forgot-password', authController.forgotPassword);
+router.get('/pharmacies', authController.getPharmacies);
+router.get('/landmarks', authController.getLandmarks);
 
 module.exports = router;

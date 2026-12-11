@@ -13,9 +13,9 @@ export default function Login() {
     e.preventDefault();
     setLoading(true);
     try {
-      const user = await login(form.email || 'admin1@pharmacy.com', form.password || 'admin123');
-      if (user.role !== 'ADMIN') {
-        toast.error('Admin access only');
+      const user = await login(form.email || 'admin.vilas@pharmacy.com', form.password || 'admin123');
+      if (!['ADMIN', 'PLATFORM_MONITOR'].includes(user.role)) {
+        toast.error('Admin or Platform Monitor access only');
         return;
       }
       toast.success(`Welcome back, ${user.name}!`);
@@ -89,8 +89,11 @@ export default function Login() {
           color: 'var(--text-muted)', lineHeight: 1.7
         }}>
           <strong style={{ color: 'var(--text-secondary)' }}>Demo Credentials:</strong><br />
-          Email: admin@pharmacy.com<br />
-          Password: admin123
+          Vilas Medical (A): admin.vilas@pharmacy.com / admin123<br />
+          Sanket Medical (B): admin.sanket@pharmacy.com / admin123<br />
+          Om Jay Medical (C): admin.omjay@pharmacy.com / admin123<br />
+          Aaradhya Medical (D): admin.aaradhya@pharmacy.com / admin123<br />
+          Platform Monitor: monitor@pharmacy.com / monitor123
         </div>
       </div>
     </div>

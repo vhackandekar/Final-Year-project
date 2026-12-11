@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const purchaseOrderSchema = new mongoose.Schema({
+    pharmacyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Pharmacy', default: null, index: true },
     vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', required: true },
     items: [{
         medicineId: { type: mongoose.Schema.Types.ObjectId, ref: 'Medicine', required: true },

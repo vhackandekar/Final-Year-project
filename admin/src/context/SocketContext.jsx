@@ -12,15 +12,16 @@ export const SocketProvider = ({ children }) => {
 
     useEffect(() => {
         if (user) {
+            const token = localStorage.getItem('token');
             const newSocket = io('http://localhost:5000', {
                 transports: ['websocket'],
-                query: { userId: user.id }
+                auth: token ? { token } : undefined,
+                query: { userId: user.id || user._id }
             });
 
             newSocket.on('connect', () => {
                 console.log('Admin Socket connected:', newSocket.id);
-                // Join admin room and private room
-                newSocket.emit('join', { role: 'ADMIN', userId: user.id });
+                newSocket.emit('join', { role: user.role || 'ADMIN', userId: user.id || user._id });
             });
 
             setSocket(newSocket);

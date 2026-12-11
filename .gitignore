@@ -12,3 +12,8 @@ yarn-error.log*
 .vscode/
 package-lock.json
 *.local
+.venv/
+uploads/
+backend/uploads/
+Autonomous_Pharmacy_System_Backup_*.zip
+*.bak

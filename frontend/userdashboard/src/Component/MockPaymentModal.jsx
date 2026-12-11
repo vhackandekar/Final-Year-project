@@ -2,9 +2,21 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CreditCard, Lock, ShieldCheck, Loader2, CheckCircle2 } from 'lucide-react';
 
-const MockPaymentModal = ({ isOpen, onClose, total, onPaymentSuccess }) => {
+const MockPaymentModal = ({ isOpen, onClose, total, amount, onPaymentSuccess, order }) => {
     const [step, setStep] = useState('select'); // select, processing, success
     const [method, setMethod] = useState('card');
+
+    const displayTotal = Number(
+        total ||
+        amount ||
+        order?.totalAmount ||
+        order?.total_price ||
+        order?.amount ||
+        order?.price ||
+        order?.pendingOrderData?.totalAmount ||
+        order?.items?.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0) ||
+        0
+    );
 
     useEffect(() => {
         if (!isOpen) {
@@ -17,7 +29,7 @@ const MockPaymentModal = ({ isOpen, onClose, total, onPaymentSuccess }) => {
         setTimeout(() => {
             setStep('success');
             setTimeout(() => {
-                onPaymentSuccess();
+                onPaymentSuccess({ method, total: displayTotal });
                 onClose();
             }, 2000);
         }, 2500);
@@ -58,7 +70,7 @@ const MockPaymentModal = ({ isOpen, onClose, total, onPaymentSuccess }) => {
                                     <div className="p-4 rounded-2xl bg-blue-500/5 border border-blue-500/10 flex items-center justify-between">
                                         <div>
                                             <p className="text-xs font-bold opacity-40 uppercase tracking-wider mb-1">Amount to pay</p>
-                                            <p className="text-2xl font-black text-blue-500">₹{total?.toFixed(2)}</p>
+                                            <p className="text-2xl font-black text-blue-500">₹{displayTotal.toFixed(2)}</p>
                                         </div>
                                         <div className="flex items-center gap-1 text-xs font-bold text-green-500 bg-green-500/10 px-3 py-1.5 rounded-full">
                                             <Lock size={12} /> Secure

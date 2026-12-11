@@ -3,9 +3,40 @@ const Order = require('../schema/Order');
 exports.processPayment = async (req, res) => {
     try {
         const { orderId, paymentMethod, sessionId } = req.body;
-        const order = await Order.findById(orderId);
+        if (!orderId) return res.status(400).json({ error: "orderId is required" });
 
-        if (!order) return res.status(404).json({ error: "Order not found" });
+        const existingOrder = await Order.findById(orderId);
+        if (!existingOrder) return res.status(404).json({ error: "Order not found" });
+
+        // Ownership & IDOR guard
+        if (String(existingOrder.userId) !== String(req.user.id) && req.user.role !== 'PLATFORM_MONITOR') {
+            return res.status(403).json({ error: "Access denied. You can only pay for your own orders." });
+        }
+
+        // Idempotency guard before processing payment
+        if (existingOrder.paymentStatus === 'Paid' || existingOrder.status !== 'PENDING') {
+            return res.status(409).json({ error: "This order has already been paid or processed." });
+        }
+
+        const txnId = "TXN_" + Math.random().toString(36).substr(2, 9).toUpperCase();
+
+        // Atomically transition PENDING -> CONFIRMED so concurrent calls cannot double-charge or double-deduct stock
+        const order = await Order.findOneAndUpdate(
+            { _id: orderId, status: 'PENDING', paymentStatus: { $ne: 'Paid' } },
+            {
+                $set: {
+                    paymentStatus: 'Paid',
+                    status: 'CONFIRMED',
+                    transactionId: txnId,
+                    paymentMethod: paymentMethod || existingOrder.paymentMethod
+                }
+            },
+            { new: true }
+        );
+
+        if (!order) {
+            return res.status(409).json({ error: "This order has already been paid or processed." });
+        }
 
         const langfuse = require('../utils/langfuseClient');
         const trace = langfuse ? langfuse.trace({
@@ -15,31 +46,24 @@ exports.processPayment = async (req, res) => {
             metadata: { orderId: order._id, paymentMethod }
         }) : null;
 
-        // MOCK PAYMENT LOGIC
         console.log(`Processing ${paymentMethod} for Order ${orderId}...`);
 
-        // Simulating 2 second delay for payment gateway
-        await new Promise(resolve => setTimeout(resolve, 2000));
-
-        order.paymentStatus = 'Paid';
-        order.status = 'CONFIRMED';
-        order.transactionId = "TXN_" + Math.random().toString(36).substr(2, 9).toUpperCase();
-        order.paymentMethod = paymentMethod || order.paymentMethod;
-        await order.save();
-
-        // 🚀 CRITICAL: Trigger post-order automation (Notifications, SMS, Webhooks)
-        try {
-            const OrderPlacementAgent = require('../Agents/OrderPlacementAgent');
-            await OrderPlacementAgent.finalizeOrder(order._id, trace, sessionId);
-            console.log(`✅ Order ${orderId} finalized and notifications triggered.`);
-        } catch (finalizeError) {
-            console.error(`⚠️ Payment processed but finalization failed for ${orderId}:`, finalizeError.message);
+        const OrderPlacementAgent = require('../Agents/OrderPlacementAgent');
+        const finalizeResult = await OrderPlacementAgent.finalizeOrder(order._id, trace, sessionId);
+        if (!finalizeResult?.success) {
+            // Rollback payment mark if atomic stock deduction failed during finalization
+            await Order.updateOne(
+                { _id: order._id },
+                { $set: { paymentStatus: 'Pending', status: 'PENDING', transactionId: null } }
+            );
+            return res.status(409).json({ error: finalizeResult?.error || "Order finalization failed due to inventory changes." });
         }
 
+        const updatedOrder = await Order.findById(order._id);
         res.json({
             success: true,
             message: "Payment successful. Your order has been placed.",
-            order,
+            order: updatedOrder || order,
             transactionId: order.transactionId
         });
     } catch (error) {

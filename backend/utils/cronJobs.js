@@ -48,7 +48,7 @@ const initCronJobs = () => {
                 const notif = new Notification({
                     userId: presc.userId,
                     type: 'prescription',
-                    message: `⚠️ Your prescription for ${presc.medicineId.name} has expired. Please upload a new one to continue ordering.`
+                    message: `⚠️ Your prescription for ${presc.medicineId?.name || 'your medicine'} has expired. Please upload a new one to continue ordering.`
                 });
                 await notif.save();
 

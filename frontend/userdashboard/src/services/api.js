@@ -29,6 +29,8 @@ export const authAPI = {
   sendOTP: (phone) => api.post('/auth/send-otp', { phone }),
   verifyOTP: (phone, otp) => api.post('/auth/verify-otp', { phone, otp }),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }),
+  getPharmacies: () => api.get('/auth/pharmacies'),
+  getLandmarks: () => api.get('/auth/landmarks'),
 };
 
 export const cartAPI = {
@@ -47,6 +49,9 @@ export const notificationAPI = {
 
 export const agentAPI = {
   chat: (userMessage, history) => api.post('/agent/chat', { userMessage, history }),
+  selectPharmacy: (payload) => api.post('/agent/select-pharmacy', payload),
+  getNearbyHospitals: (params) => api.get('/agent/nearby-hospitals', { params }),
+  getLogs: () => api.get('/agent/logs'),
 };
 
 export const medicineAPI = {

@@ -62,7 +62,7 @@ const Header = () => {
             trigger={
               <button className={`relative p-2.5 rounded-xl transition-all active:scale-95 ${theme === 'dark' ? 'hover:bg-white/5 text-slate-400' : 'hover:bg-slate-100 text-slate-500'}`}>
                 <Bell size={22} />
-                {notifications.some(n => !n.isRead && ['refill', 'order', 'prescription', 'medicine_available'].includes(n.type)) && (
+                {notifications.some(n => !n.isRead && ['refill', 'order', 'prescription', 'medicine_available', 'payment'].includes(n.type)) && (
                   <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand-primary border-2 border-brand-card shadow-[0_0_8px_rgba(37,99,235,0.6)]" />
                 )}
 
@@ -81,13 +81,13 @@ const Header = () => {
               </div>
 
               <div className="flex-1 overflow-y-auto py-2 no-scrollbar">
-                {notifications.filter(n => ['refill', 'order', 'prescription', 'medicine_available'].includes(n.type)).length === 0 ? (
+                {notifications.filter(n => ['refill', 'order', 'prescription', 'medicine_available', 'payment'].includes(n.type)).length === 0 ? (
                   <div className="p-8 text-center opacity-40">
                     <p className="text-xs font-bold italic">No alerts for you yet</p>
                   </div>
                 ) : (
                   notifications
-                    .filter(n => ['refill', 'order', 'prescription', 'medicine_available'].includes(n.type))
+                    .filter(n => ['refill', 'order', 'prescription', 'medicine_available', 'payment'].includes(n.type))
                     .sort((a, b) => (a.type === 'refill' ? -1 : 1)) // Prioritize refill alerts at top
                     .map((notif) => (
                       <div

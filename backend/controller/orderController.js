@@ -2,84 +2,33 @@ const Order = require('../schema/Order');
 const Cart = require('../schema/Cart');
 const Medicine = require('../schema/Medicine');
 const Notification = require('../schema/Notification');
-const Prescription = require('../schema/Prescription');
+const SafetyAgent = require('../Agents/SafetyAgent');
 const OrderPlacementAgent = require('../Agents/OrderPlacementAgent');
 const PredictiveRefillAgent = require('../Agents/PredictiveRefillAgent');
+const { recordAuditLog, emitToPharmacyAdmins } = require('../utils/geoHelper');
+const { restockOrderStock } = require('../utils/orderStockHelper');
 
 exports.placeOrder = async (req, res) => {
     try {
-        const { userId, items, totalAmount, cartId, paymentMethod } = req.body;
+        const { userId, items, totalAmount, cartId, paymentMethod, pharmacyId, isRefillOrder, userLocation } = req.body;
 
-        // Security Check: Ensure user only places order for themselves
-        if (req.user.role !== 'ADMIN' && req.user.id !== userId) {
+        if (!['ADMIN', 'PLATFORM_MONITOR'].includes(req.user.role) && req.user.id !== userId) {
             return res.status(403).json({ error: 'Access denied. You can only place orders for yourself.' });
         }
 
-        if (!userId || !items || items.length === 0) {
+        if (!userId || (!items?.length && !cartId)) {
             return res.status(400).json({ error: 'userId and items are required' });
         }
 
-        // 0. Preliminary Stock & Prescription Check
-        for (const item of items) {
-            const med = await Medicine.findById(item.medicineId);
-            if (!med) return res.status(404).json({ error: `Medicine not found` });
+        let orderItems = items || [];
+        let finalAmount = totalAmount || 0;
 
-            // Stock check
-            if (med.stock < item.quantity) {
-                return res.status(400).json({ error: `Insufficient stock for ${med.name}` });
-            }
-
-            // Prescription check
-            if (med.prescriptionRequired) {
-                const presc = await Prescription.findOne({ userId, medicineId: item.medicineId });
-
-                if (!presc) {
-                    return res.status(403).json({
-                        error: `Prescription required for ${med.name}. Please upload your prescription first.`,
-                        requiresPrescription: true,
-                        medicineId: item.medicineId,
-                        status: 'MISSING'
-                    });
-                }
-
-                if (presc.status === 'REJECTED') {
-                    return res.status(403).json({
-                        error: `Your prescription for ${med.name} was rejected. Please upload a clear valid copy.`,
-                        requiresPrescription: true,
-                        medicineId: item.medicineId,
-                        status: 'REJECTED'
-                    });
-                }
-
-                if (presc.status === 'PENDING') {
-                    return res.status(403).json({
-                        error: `Your prescription for ${med.name} is currently being verified by our AI. Please wait a moment.`,
-                        requiresPrescription: true,
-                        medicineId: item.medicineId,
-                        status: 'PENDING'
-                    });
-                }
-
-                if (presc.validTill < new Date()) {
-                    return res.status(403).json({
-                        error: `Your prescription for ${med.name} has expired. Please upload a new one.`,
-                        requiresPrescription: true,
-                        medicineId: item.medicineId,
-                        status: 'EXPIRED'
-                    });
-                }
-            }
-        }
-
-        let orderItems = items;
-        let finalAmount = totalAmount;
-
-        // 1. Resolve Items if sent via cartId but NO items provided explicitly
-        if (cartId && (!orderItems || orderItems.length === 0)) {
+        if (cartId && orderItems.length === 0) {
             const cart = await Cart.findById(cartId).populate('items.medicineId');
             if (cart) {
                 orderItems = cart.items.map(item => ({
                     medicineId: item.medicineId._id,
+                    medicine_name: item.medicineId.name,
                     quantity: item.quantity,
                     dosagePerDay: "As directed"
                 }));
@@ -87,50 +36,107 @@ exports.placeOrder = async (req, res) => {
             }
         }
 
-        // 2. Create Order 
+        // Resolve & enforce single-pharmacy consistency across all order items
+        let resolvedPharmacyId = pharmacyId || null;
+        const enrichedItems = [];
+        for (const item of orderItems) {
+            const med = await Medicine.findById(item.medicineId);
+            if (!med) return res.status(404).json({ error: 'Medicine not found' });
+            if (!resolvedPharmacyId && med.pharmacyId) resolvedPharmacyId = med.pharmacyId;
+            if (resolvedPharmacyId && med.pharmacyId && String(med.pharmacyId) !== String(resolvedPharmacyId)) {
+                return res.status(400).json({
+                    error: 'All items in a single order must belong to the same pharmacy.'
+                });
+            }
+            enrichedItems.push({
+                medicineId: med._id,
+                medicine_name: med.name,
+                medicineName: med.name,
+                quantity: item.quantity || 1,
+                dosage: item.dosagePerDay || item.dosage || 'As directed',
+                dosagePerDay: item.dosagePerDay || item.dosage || 'As directed',
+                price: med.price
+            });
+        }
+
+        if (finalAmount <= 0) {
+            finalAmount = enrichedItems.reduce((s, i) => s + (i.price * i.quantity), 0);
+        }
+
+        // Unified Safety Gate (FR17, FR18, FR19, FR20, FR39)
+        const safetyResult = await SafetyAgent.validateOrder(userId, enrichedItems, {
+            pharmacyId: resolvedPharmacyId,
+            userLocation
+        });
+
+        if (!safetyResult.isApproved) {
+            const hasRxIssue = safetyResult.details.some(d => d.reason === 'PRESCRIPTION_MISSING_OR_USED');
+            return res.status(hasRxIssue ? 403 : 400).json({
+                error: safetyResult.reasons.join(' '),
+                requiresPrescription: hasRxIssue,
+                interactions: safetyResult.interactions,
+                alternatives: safetyResult.alternativesSuggested,
+                decisionTrace: safetyResult.decisionTrace
+            });
+        }
+
         const order = new Order({
             userId,
-            items: orderItems,
-            totalAmount: finalAmount || totalAmount || 0,
+            pharmacyId: resolvedPharmacyId,
+            items: enrichedItems,
+            totalAmount: finalAmount,
             status: 'PENDING',
             paymentStatus: paymentMethod === 'COD' ? 'Pending' : 'Paid',
-            paymentMethod: paymentMethod || 'COD'
+            paymentMethod: paymentMethod || 'COD',
+            decisionTrace: safetyResult.decisionTrace,
+            isRefillOrder: Boolean(isRefillOrder)
         });
 
         await order.save();
 
-        // 3. Update Cart based on what was ordered
+        await recordAuditLog({
+            actorId: userId,
+            actorRole: req.user.role,
+            pharmacyId: resolvedPharmacyId,
+            gateName: 'MANUAL_ORDER_GATE',
+            targetType: 'ORDER',
+            targetId: order._id,
+            action: 'APPROVED',
+            reason: 'Order passed unified SafetyAgent gate',
+            details: { totalAmount: finalAmount, isRefillOrder: Boolean(isRefillOrder) }
+        });
+
         if (userId) {
             const pendingCart = await Cart.findOne({ userId, status: 'PENDING' });
             if (pendingCart) {
-                // Remove the items just ordered from the pending cart
-                const orderedMedIds = items.map(i => i.medicineId.toString());
+                const orderedMedIds = enrichedItems.map(i => i.medicineId.toString());
                 pendingCart.items = pendingCart.items.filter(
                     cartItem => !orderedMedIds.includes(cartItem.medicineId.toString())
                 );
-
-                // If cart is now empty, we could keep it or close it, but let's keep it 
-                // as 'PENDING' for future additions unless the user specifically clears it.
                 await pendingCart.save();
             }
         }
 
-        // 4. Save an admin notification and emit real-time event
         try {
-            const adminNotif = new Notification({ recipientRole: 'ADMIN', type: 'order', message: `New order placed: ${order._id}` });
+            const adminNotif = new Notification({
+                pharmacyId: resolvedPharmacyId,
+                recipientRole: 'ADMIN',
+                type: 'order',
+                message: `New order placed: ${order._id}`
+            });
             await adminNotif.save();
-            if (global.io) global.io.to('admin').emit('order_created', order);
+            emitToPharmacyAdmins(resolvedPharmacyId, 'order_created', order);
+            emitToPharmacyAdmins(resolvedPharmacyId, 'notification', adminNotif);
         } catch (e) { console.error('notif/socket error', e); }
 
-        // 5. Trigger Agent Fulfillment (Handles stock, prediction, and notifications)
         try {
             await OrderPlacementAgent.finalizeOrder(order._id);
         } catch (e) { console.error('Agent finalization error', e); }
 
-        // 6. Run predictive refill analysis immediately
         PredictiveRefillAgent.analyzeAndAlert(userId).catch(err => console.error('predictive analyze error', err));
 
-        res.status(201).json(order);
+        const updatedOrder = await Order.findById(order._id);
+        res.status(201).json(updatedOrder || order);
     } catch (error) {
         console.error("Manual Order Placement Error:", error);
         res.status(500).json({ error: error.message });
@@ -141,12 +147,14 @@ exports.getHistory = async (req, res) => {
     try {
         const targetUserId = req.params.userId;
 
-        // Security Check: Ensure user only views their own history
-        if (req.user.role !== 'ADMIN' && req.user.id !== targetUserId) {
+        if (!['ADMIN', 'PLATFORM_MONITOR'].includes(req.user.role) && req.user.id !== targetUserId) {
             return res.status(403).json({ error: 'Access denied. You can only view your own order history.' });
         }
 
-        const orders = await Order.find({ userId: targetUserId }).populate('items.medicineId').sort({ createdAt: -1 });
+        const orders = await Order.find({ userId: targetUserId })
+            .populate('items.medicineId')
+            .populate('pharmacyId', 'name address rating')
+            .sort({ createdAt: -1 });
         res.json(orders);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -155,12 +163,18 @@ exports.getHistory = async (req, res) => {
 
 exports.getOrderById = async (req, res) => {
     try {
-        const order = await Order.findById(req.params.id).populate('items.medicineId');
+        const order = await Order.findById(req.params.id)
+            .populate('items.medicineId')
+            .populate('userId', 'name email phone address city state')
+            .populate('pharmacyId', 'name address phone rating');
         if (!order) return res.status(404).json({ error: 'Order not found' });
 
-        // Security Check: Only the owner or an admin can view details
-        if (req.user.role !== 'ADMIN' && req.user.id !== order.userId.toString()) {
+        const orderOwnerId = order.userId?._id ? order.userId._id.toString() : order.userId?.toString();
+        if (req.user.role === 'USER' && req.user.id !== orderOwnerId) {
             return res.status(403).json({ error: 'Access denied.' });
+        }
+        if (req.user.role === 'ADMIN' && req.user.pharmacyId && order.pharmacyId && String(order.pharmacyId._id || order.pharmacyId) !== String(req.user.pharmacyId)) {
+            return res.status(403).json({ error: 'Access denied. Order belongs to another pharmacy.' });
         }
 
         res.json(order);
@@ -172,53 +186,62 @@ exports.getOrderById = async (req, res) => {
 exports.cancelOrder = async (req, res) => {
     try {
         const orderId = req.params.id;
-        console.log(`Cancelling order: ${orderId} for user: ${req.user.id}`);
-
         const order = await Order.findById(orderId);
-        if (!order) {
-            console.warn(`Order not found: ${orderId}`);
-            return res.status(404).json({ error: 'Order not found' });
-        }
+        if (!order) return res.status(404).json({ error: 'Order not found' });
 
-        // Security Check
-        if (req.user.id !== order.userId.toString() && req.user.role !== 'ADMIN') {
+        if (req.user.id !== order.userId.toString() && !['ADMIN', 'PLATFORM_MONITOR'].includes(req.user.role)) {
             return res.status(403).json({ error: 'Access denied. You can only cancel your own orders.' });
+        }
+        if (req.user.role === 'ADMIN' && req.user.pharmacyId && order.pharmacyId && String(order.pharmacyId) !== String(req.user.pharmacyId)) {
+            return res.status(403).json({ error: 'Access denied. Order belongs to another pharmacy.' });
         }
 
         const status = order.status.toUpperCase();
-        console.log(`Current order status: ${status}`);
-
-        // Can only cancel if PENDING or CONFIRMED or PROCESSING (if not shipped)
         if (['SHIPPED', 'DELIVERED'].includes(status)) {
             return res.status(400).json({ error: 'Cannot cancel an order that is already shipped or delivered.' });
         }
-
-        if (status === 'CANCELLED') {
-            return res.status(400).json({ error: 'Order is already cancelled.' });
+        if (['CANCELLED', 'REJECTED'].includes(status)) {
+            return res.status(400).json({ error: `Order is already ${status.toLowerCase()}.` });
         }
 
-<<<<<<< HEAD
-        // Revert stock
-        console.log(`Reverting stock for order ${orderId}`);
-        for (const item of order.items) {
-            if (item.medicineId) {
-                await Medicine.findByIdAndUpdate(item.medicineId, {
-                    $inc: { stock: item.quantity }
-                });
-            }
-        }
-=======
-        // No stock reversion needed here as stock isn't deducted until delivery.
-        // And we already block cancelling if status is DELIVERED.
->>>>>>> origin/AdminGayatri
+        await restockOrderStock(
+            order,
+            `${req.user.role}:${req.user.id}`,
+            'Order cancelled before shipment; inventory stock restored.'
+        );
 
         order.status = 'CANCELLED';
+        order.decisionTrace = order.decisionTrace || [];
+        order.decisionTrace.push({
+            step: 'ORDER_CANCELLED',
+            status: 'CANCELLED',
+            reason: 'Cancelled by user/admin before shipment',
+            actor: `${req.user.role}:${req.user.id}`,
+            timestamp: new Date()
+        });
         await order.save();
-        console.log(`Order ${orderId} cancelled successfully`);
+
+        try {
+            const msg = `Your order ${order._id} was cancelled.`;
+            const userNotif = new Notification({
+                userId: order.userId,
+                pharmacyId: order.pharmacyId || null,
+                recipientRole: 'USER',
+                type: 'order',
+                message: msg,
+                orderId: order._id
+            });
+            await userNotif.save();
+
+            if (global.io) {
+                global.io.to(String(order.userId)).emit('order_status_updated', { order, message: msg });
+                global.io.to(String(order.userId)).emit('notification', userNotif);
+            }
+            emitToPharmacyAdmins(order.pharmacyId, 'order_updated_admin', order);
+        } catch (e) { console.error('Cancellation notify error', e); }
 
         res.json({ message: 'Order cancelled successfully', order });
     } catch (error) {
-        console.error("Cancel Order Error:", error);
         res.status(500).json({ error: error.message });
     }
 };

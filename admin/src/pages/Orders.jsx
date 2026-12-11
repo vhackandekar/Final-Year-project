@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
-import { ShoppingCart, Search, Filter, Eye, X } from 'lucide-react';
-import { getAllOrders, updateOrderStatus } from '../utils/api';
+import { createAdminSocket } from '../utils/socketHelper';
+import { ShoppingCart, Search, Filter, Eye, X, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { getAllOrders, updateOrderStatus, overrideOrderDecision } from '../utils/api';
 import toast from 'react-hot-toast';
 import { usePollingData } from '../hooks/usePollingData';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -32,6 +32,7 @@ export default function Orders() {
   // Normalize REJECTED to CANCELLED for the UI filters/stats
   const normalizeStatus = (s) => (s === 'REJECTED' ? 'CANCELLED' : s);
   const [selected, setSelected] = useState(null);
+  const [overrideReason, setOverrideReason] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
   const [page, setPage] = useState(1);
   const PER_PAGE = 8;
@@ -58,20 +59,23 @@ export default function Orders() {
 
   // Socket.IO real-time updates (join admin room)
   useEffect(() => {
-    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
-    const socket = io(backendUrl);
-    socket.emit('join', { role: 'ADMIN' });
+    const socket = createAdminSocket();
 
     socket.on('order_created', (order) => {
       setOrders(prev => {
-        const next = [order, ...(prev || [])];
+        const filtered = (prev || []).filter(o => o._id !== order._id);
+        const next = [order, ...filtered];
         return next.sort((a, b) => new Date(b.createdAt || b.orderDate || 0) - new Date(a.createdAt || a.orderDate || 0));
       });
+      refetch();
     });
 
     socket.on('order_updated_admin', (order) => {
       setOrders(prev => {
-        const updated = (prev || []).map(o => (o._id === order._id ? order : o));
+        const exists = (prev || []).some(o => o._id === order._id);
+        const updated = exists
+          ? (prev || []).map(o => (o._id === order._id ? { ...o, ...order } : o))
+          : [order, ...(prev || [])];
         return updated.sort((a, b) => new Date(b.createdAt || b.orderDate || 0) - new Date(a.createdAt || a.orderDate || 0));
       });
     });
@@ -81,6 +85,27 @@ export default function Orders() {
     return () => { socket.disconnect(); };
   }, [refetch]);
 
+  const handleOverride = async (orderId, action) => {
+    if (!overrideReason.trim()) {
+      toast.error('Please enter an override reason for the audit log');
+      return;
+    }
+    setUpdatingId(orderId);
+    try {
+      const res = await overrideOrderDecision(orderId, action, overrideReason);
+      const updated = res.data.order;
+      setOrders(p => p.map(o => o._id === orderId ? { ...o, ...updated } : o));
+      setSelected(p => p ? { ...p, ...updated } : null);
+      setOverrideReason('');
+      toast.success(`Order ${action === 'APPROVE' ? 'Approved' : 'Rejected'} via Override`);
+      refetch();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Override failed');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const handleStatusUpdate = async (orderId, status) => {
     setUpdatingId(orderId);
     try {
@@ -89,9 +114,9 @@ export default function Orders() {
       if (selected?._id === orderId) setSelected(p => ({ ...p, status }));
       toast.success(`Order status updated to ${status}`);
       refetch(); // Refetch to keep data in sync
-    } catch {
-      setOrders(p => p.map(o => o._id === orderId ? { ...o, status } : o));
-      toast.success(`Status updated to ${status} (demo)`);
+    } catch (err) {
+      toast.error(err.response?.data?.error || `Failed to update status to ${status}`);
+      refetch();
     } finally { setUpdatingId(null); }
   };
 
@@ -242,17 +267,72 @@ export default function Orders() {
               ))}
             </div>
 
-            <div style={{ background: 'var(--bg-secondary)', borderRadius: 8, overflow: 'hidden' }}>
+            <div style={{ background: 'var(--bg-secondary)', borderRadius: 8, overflow: 'hidden', marginBottom: 16 }}>
               <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                 Items Ordered
               </div>
               {selected.items?.map((item, i) => (
                 <div key={i} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ fontWeight: 500 }}>{item.medicineId?.name || 'Medicine'}</span>
+                  <span style={{ fontWeight: 500 }}>{item.medicineId?.name || item.medicineName || 'Medicine'}</span>
                   <span style={{ color: 'var(--text-muted)' }}>Qty: {item.quantity}</span>
                   {item.dosagePerDay && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{item.dosagePerDay}</span>}
                 </div>
               ))}
+            </div>
+
+            {/* Decision Trace & Human Override (FR35, FR37) */}
+            <div style={{ background: 'var(--bg-secondary)', borderRadius: 8, padding: 14, marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <ShieldCheck size={14} /> Decision Trace & Gate Audit
+              </div>
+              {selected.pharmacySelectionLog?.selectedPharmacyName && (
+                <div style={{ fontSize: 12, marginBottom: 8, color: 'var(--accent-blue)' }}>
+                  Pharmacy: <strong>{selected.pharmacySelectionLog.selectedPharmacyName}</strong>
+                  {selected.pharmacySelectionLog.rankingExceptionReason ? ` (${selected.pharmacySelectionLog.rankingExceptionReason})` : ''}
+                </div>
+              )}
+              {selected.decisionTrace?.length ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 140, overflowY: 'auto' }}>
+                  {selected.decisionTrace.map((t, i) => (
+                    <div key={i} style={{ fontSize: 12, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+                      <strong style={{ color: t.status === 'REJECTED' ? 'var(--accent-red)' : 'var(--accent-green)' }}>[{t.step} · {t.status}]</strong> {t.reason}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No gate trace recorded for this legacy order.</div>
+              )}
+
+              <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <AlertTriangle size={13} /> Human Override (Logged to Audit Trail)
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    style={{ flex: 1, fontSize: 12, padding: '6px 10px' }}
+                    placeholder="Enter override reason (required)..."
+                    value={overrideReason}
+                    onChange={e => setOverrideReason(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={updatingId === selected._id}
+                    onClick={() => handleOverride(selected._id, 'APPROVE')}
+                  >
+                    Approve Override
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    style={{ color: 'var(--accent-red)' }}
+                    disabled={updatingId === selected._id}
+                    onClick={() => handleOverride(selected._id, 'REJECT')}
+                  >
+                    Reject Override
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="modal-footer" style={{ marginTop: 20 }}>

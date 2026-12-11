@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   LayoutDashboard, MessageSquare, ClipboardList, Activity, 
-  Calendar, Settings, LogOut, Sun, Moon, User, ChevronRight, MapPin
+  Calendar, Settings, LogOut, Sun, Moon, User, ChevronRight, MapPin, FileText
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -20,6 +20,7 @@ const Sidebar = () => {
   const menuItems = [
     { name: 'AI Chat',           icon: <MessageSquare size={20} />,  path: '/chat' },
     { name: 'My Orders',         icon: <ClipboardList size={20} />,  path: '/orders' },
+    { name: 'Prescriptions',     icon: <FileText size={20} />,       path: '/prescriptions' },
     { name: 'History',           icon: <Calendar size={20} />,       path: '/history' },
     { name: 'Dispatch Profile',  icon: <MapPin size={20} />,         path: '/profile' },
     { name: 'Settings',          icon: <Settings size={20} />,       path: '/settings' },

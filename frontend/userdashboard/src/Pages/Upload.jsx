@@ -117,9 +117,13 @@ const UploadPage = () => {
                       className="w-full bg-brand-background border border-white/5 rounded-xl px-4 py-3 text-sm text-brand-text-primary focus:border-brand-primary/50 outline-none transition-all appearance-none cursor-pointer"
                     >
                       <option value="">Select Medicine...</option>
-                      {medicines.map(m => (
-                        <option key={m._id} value={m._id}>{m.name} ({m.dosage})</option>
-                      ))}
+                      {[...medicines]
+                        .sort((a, b) => (b.prescriptionRequired ? 1 : 0) - (a.prescriptionRequired ? 1 : 0) || a.name.localeCompare(b.name))
+                        .map(m => (
+                          <option key={m._id} value={m._id}>
+                            {m.name} ({m.dosage}){m.pharmacyId?.name ? ` — ${m.pharmacyId.name}` : ''}{m.prescriptionRequired ? ' [Rx Required]' : ''}
+                          </option>
+                        ))}
                     </select>
                   </div>
 

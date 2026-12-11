@@ -11,13 +11,20 @@ exports.getCart = async (req, res) => {
             return res.json({ items: [] });
         }
 
-        // Attach prescription status for each medicine that requires it
-        const itemsWithPresc = await Promise.all(cart.items.map(async (item) => {
+        // Filter out dangling items if a medicine record was removed, and check valid non-expired Rx
+        const now = new Date();
+        const validItems = cart.items.filter(item => Boolean(item.medicineId));
+        const itemsWithPresc = await Promise.all(validItems.map(async (item) => {
             const plainItem = item.toObject();
             if (item.medicineId.prescriptionRequired) {
+                const esc = item.medicineId.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 const presc = await Prescription.findOne({
                     userId,
-                    medicineId: item.medicineId._id
+                    validTill: { $gt: now },
+                    $or: [
+                        { medicineId: item.medicineId._id },
+                        { 'extractedData.detectedMedicines': { $regex: new RegExp(esc, 'i') } }
+                    ]
                 }).sort({ createdAt: -1 });
                 plainItem.prescriptionStatus = presc ? presc.status : 'MISSING';
             }
@@ -63,8 +70,16 @@ exports.addToCart = async (req, res) => {
             return res.status(400).json({ error: `Insufficient stock. Only ${medicine.stock} available.` });
         }
 
-        let cart = await Cart.findOne({ userId, status: 'PENDING' });
+        let cart = await Cart.findOne({ userId, status: 'PENDING' }).populate('items.medicineId', 'pharmacyId');
         if (!cart) cart = new Cart({ userId, items: [] });
+
+        // Enforce single-pharmacy cart consistency
+        const existingPharmacyId = cart.items.find(i => i.medicineId?.pharmacyId)?.medicineId?.pharmacyId;
+        if (existingPharmacyId && medicine.pharmacyId && String(existingPharmacyId) !== String(medicine.pharmacyId)) {
+            return res.status(400).json({
+                error: 'Your cart already has items from another pharmacy. Please checkout or clear your cart before adding items from a different pharmacy.'
+            });
+        }
 
         const existingItem = cart.items.find(i => i.medicineId.toString() === medicineId);
         if (existingItem) {

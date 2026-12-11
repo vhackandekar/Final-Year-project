@@ -1,16 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useTheme } from '../context/ThemeContext';
-<<<<<<< HEAD
-import { ChevronDown, X, Check, Bell, CreditCard, Loader2 as LucideLoader, ShieldCheck } from 'lucide-react';
+import { ChevronDown, X, Check, Bell, CreditCard, Loader2 as LucideLoader, ShieldCheck, Pill, Volume2, MapPin, PhoneCall, AlertTriangle, Star, Building2 } from 'lucide-react';
+import { useChat, speakText } from '../context/ChatContext';
+import KopargaonMap from './KopargaonMap';
 
 export const Loader2 = ({ size = 24, className = "" }) => (
   <LucideLoader size={size} className={`animate-spin ${className}`} />
 );
-=======
-import { ChevronDown, X, Check, Bell, Pill } from 'lucide-react';
-import { useChat } from '../context/ChatContext';
->>>>>>> origin/AdminGayatri
+
+const renderInlineMarkdown = (text) => {
+  if (!text) return null;
+  const parts = String(text).split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx} className="font-bold">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={idx} className="italic opacity-90">{part.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+};
 
 export const Button = ({ children, variant = 'primary', size = 'md', className = '', loading = false, disabled = false, ...props }) => {
   const { theme } = useTheme();
@@ -152,36 +163,108 @@ export const Toast = ({ message, type = 'success', visible, onClose }) => {
   );
 };
 
-<<<<<<< HEAD
-export const ChatBubble = ({ role, content, timestamp, metadata, onAction }) => {
+export const ChatBubble = ({ messageId, role, content, timestamp, metadata, onAction }) => {
   const isUser = role === 'user';
-  const { theme } = useTheme();
+  const { theme, language } = useTheme();
+  const { selectPharmacyForMessage, pharmacyPreference } = useChat() || {};
   const [paymentState, setPaymentState] = useState('idle'); // idle, processing
+  const [switchingPharm, setSwitchingPharm] = useState(false);
+  const [exceptionReason, setExceptionReason] = useState('');
+  const [selectedDropdownPharmacyId, setSelectedDropdownPharmacyId] = useState('');
+  const [activePref, setActivePref] = useState(metadata?.pharmacyPreference || pharmacyPreference || 'best');
+  const checklistItems = metadata?.prescriptionChecklist?.items || [];
+  const [rxSelection, setRxSelection] = useState(() =>
+    checklistItems.map(it => ({
+      checked: Boolean(it.inStock && Number(it.remainingQty || 0) > 0),
+      qty: Math.max(1, Math.min(Number(it.remainingQty || 1), Number(it.prescribedQty || 1)))
+    }))
+  );
+  const [rxSubmitted, setRxSubmitted] = useState(false);
 
   const handlePay = () => {
     setPaymentState('processing');
-    onAction('PAY', metadata?.order || metadata);
-=======
+    const resolvedTotal = Number(
+      metadata?.totalAmount ||
+      metadata?.total_price ||
+      metadata?.amount ||
+      metadata?.price ||
+      metadata?.order?.totalAmount ||
+      metadata?.order?.total_price ||
+      metadata?.order?.amount ||
+      metadata?.order?.price ||
+      metadata?.order?.pendingOrderData?.totalAmount ||
+      metadata?.order?.items?.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0) ||
+      0
+    );
 
-
-export const ChatBubble = ({ role, content, metadata, timestamp }) => {
-  const isUser = role === 'user';
-  const { theme } = useTheme();
-  const { addMessageToActive } = useChat() || {};
-  const [selectedDosage, setSelectedDosage] = useState('');
-  const [isSubmitted, setIsSubmitted] = useState(false);
-
-  const handleDosageSubmit = () => {
-    if (selectedDosage && addMessageToActive) {
-      setIsSubmitted(true);
-      addMessageToActive({
-        id: Date.now(),
-        role: 'user',
-        content: `My dosage is: ${selectedDosage}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    if (onAction) {
+      onAction('PAY', {
+        ...metadata,
+        ...(metadata?.order || {}),
+        totalAmount: resolvedTotal,
+        total_price: resolvedTotal,
+        amount: resolvedTotal,
+        price: resolvedTotal,
+        order: {
+          ...(metadata?.order || {}),
+          totalAmount: resolvedTotal,
+          total_price: resolvedTotal,
+          amount: resolvedTotal
+        }
       });
     }
->>>>>>> origin/AdminGayatri
+    // Auto-reset state after popup should have appeared
+    setTimeout(() => {
+      setPaymentState('idle');
+    }, 1200);
+  };
+
+  const displayedPrice = Number(
+    metadata?.totalAmount ||
+    metadata?.total_price ||
+    metadata?.amount ||
+    metadata?.price ||
+    metadata?.order?.totalAmount ||
+    metadata?.order?.total_price ||
+    metadata?.order?.amount ||
+    metadata?.order?.pendingOrderData?.totalAmount ||
+    0
+  );
+
+  const displayedPharmacies = React.useMemo(() => {
+    const list = [...(metadata?.rankedPharmacies || [])];
+    if (activePref === 'price') {
+      list.sort((a, b) => a.totalPrice - b.totalPrice || a.distanceKm - b.distanceKm);
+    } else if (activePref === 'rating') {
+      list.sort((a, b) => b.rating - a.rating || a.distanceKm - b.distanceKm);
+    } else if (activePref === '24x7') {
+      list.sort((a, b) => (b.isOpen24x7 ? 1 : 0) - (a.isOpen24x7 ? 1 : 0) || a.distanceKm - b.distanceKm);
+    }
+    return list;
+  }, [metadata?.rankedPharmacies, activePref]);
+
+  const canPickPharmacy = !metadata?.pharmacyChosen && !metadata?.superseded && displayedPharmacies.length > 0 && Boolean(metadata?.confirmationId || metadata?.order?._id || metadata?.items?.length);
+
+  const handleSelectPharmacy = async (pharmacyId, customReason = '') => {
+    if (!pharmacyId || !selectPharmacyForMessage || metadata?.pharmacyChosen || metadata?.superseded) return;
+    const confirmationId = metadata?.confirmationId || null;
+    const orderId = metadata?.order?._id || null;
+    setSwitchingPharm(true);
+    try {
+      const prefReason = customReason || exceptionReason || (activePref !== 'best' ? `Selected by preference: ${activePref}` : '');
+      await selectPharmacyForMessage(messageId, {
+        confirmationId,
+        orderId,
+        pharmacyId,
+        items: metadata?.items || [],
+        reason: prefReason
+      });
+    } catch (e) {
+      setSelectedDropdownPharmacyId('');
+      alert(e?.response?.data?.error || 'Could not select pharmacy');
+    } finally {
+      setSwitchingPharm(false);
+    }
   };
 
   return (
@@ -193,12 +276,341 @@ export const ChatBubble = ({ role, content, metadata, timestamp }) => {
           : 'bg-brand-card border border-brand-border-color text-brand-text-primary shadow-2xl shadow-brand-primary/5 rounded-tl-sm backdrop-blur-md'
         }
       `}>
-<<<<<<< HEAD
         <div className="flex flex-col space-y-4">
-          <p className="text-[15px] font-medium leading-relaxed whitespace-pre-wrap opacity-90">{content}</p>
+          {!isUser && (metadata?.detectedLanguage || metadata?.severity) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {metadata?.detectedLanguage && (
+                <span className="text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
+                  🌐 {metadata.detectedLanguage}
+                </span>
+              )}
+              {metadata?.severity && (
+                <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full border ${metadata.severity === 'HIGH'
+                    ? 'bg-rose-500/15 text-rose-500 border-rose-500/30'
+                    : metadata.severity === 'MEDIUM'
+                      ? 'bg-amber-500/15 text-amber-500 border-amber-500/30'
+                      : 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                  }`}>
+                  Triage: {metadata.severity}
+                </span>
+              )}
+            </div>
+          )}
 
-          {/* 💳 Interactive Transaction Card */}
-          {!isUser && metadata?.intent === 'PROCESS_PAYMENT' && (
+          <p className="text-[15px] font-medium leading-relaxed whitespace-pre-wrap opacity-90">{renderInlineMarkdown(content)}</p>
+
+          {/* 🌐 Grounded Web Sources (Tavily / OpenStreetMap) */}
+          {!isUser && Array.isArray(metadata?.sources) && metadata.sources.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] font-black uppercase tracking-wider opacity-50 mr-1">Sources:</span>
+              {metadata.sources.map((src, sIdx) => (
+                <a
+                  key={sIdx}
+                  href={src.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-brand-primary/10 border border-brand-primary/25 text-brand-primary hover:bg-brand-primary hover:text-white transition-all truncate max-w-[240px]"
+                  title={src.title || src.url}
+                >
+                  {src.title || src.url}
+                </a>
+              ))}
+            </div>
+          )}
+
+          {/* 🚨 Emergency Triage Card (FR11, FR12) */}
+          {!isUser && metadata?.intent === 'EMERGENCY_TRIAGE' && metadata?.triage?.facilities && (
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center space-x-2 text-rose-500 font-black text-xs uppercase tracking-wider">
+                  <AlertTriangle size={16} />
+                  <span>Emergency Medical Referral — Kopargaon</span>
+                </div>
+                <a
+                  href="tel:108"
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md hover:bg-rose-700 transition-all"
+                >
+                  <PhoneCall size={13} />
+                  <span>Call 108 Ambulance</span>
+                </a>
+              </div>
+              <div className="space-y-2">
+                {metadata.triage.facilities.slice(0, 4).map((f, idx) => (
+                  <div key={f._id || idx} className="p-3 rounded-xl bg-black/10 border border-white/10 flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-bold">{f.name} {f.emergency24x7 && <span className="text-[10px] text-rose-400 font-black ml-1">[24x7]</span>}</p>
+                      <p className="text-[11px] opacity-70">{f.specialty} · {f.address}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-black text-brand-primary">{f.distanceKm} km</p>
+                      {f.phone && <a href={`tel:${f.phone}`} className="text-[11px] underline opacity-80">{f.phone}</a>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 📋 Interactive Verified Prescription Checklist (#1 + #2 Quota Ledger) */}
+          {!isUser && metadata?.status === 'VERIFIED' && checklistItems.length > 0 && (
+            <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                    📋 Verified Prescription Checklist
+                  </span>
+                  {metadata?.prescriptionChecklist?.drugClass && (
+                    <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-brand-primary/20 text-brand-primary border border-brand-primary/30">
+                      {metadata.prescriptionChecklist.drugClass}
+                      {metadata.prescriptionChecklist.isReusable ? ' · Reusable' : ''}
+                    </span>
+                  )}
+                </div>
+                {metadata?.prescriptionChecklist?.validTill && (
+                  <span className="text-[10px] opacity-70">
+                    Valid till {new Date(metadata.prescriptionChecklist.validTill).toLocaleDateString('en-IN')}
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {checklistItems.map((it, idx) => {
+                  const sel = rxSelection[idx] || { checked: false, qty: 1 };
+                  const maxAllowed = Math.max(1, Number(it.remainingQty || 0));
+                  const canSelect = Boolean(it.inStock && Number(it.remainingQty || 0) > 0 && !rxSubmitted);
+                  return (
+                    <div
+                      key={`${it.medicineName}-${idx}`}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 text-xs ${sel.checked ? 'bg-brand-primary/10 border-brand-primary/40' : 'bg-black/15 border-white/10'}`}
+                    >
+                      <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+                        <input
+                          type="checkbox"
+                          disabled={!canSelect}
+                          checked={Boolean(sel.checked && canSelect)}
+                          onChange={(e) => {
+                            const next = [...rxSelection];
+                            next[idx] = { ...(next[idx] || { qty: 1 }), checked: e.target.checked };
+                            setRxSelection(next);
+                          }}
+                          className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold truncate">
+                            {it.medicineName}
+                            {!it.inStock && <span className="ml-2 text-[10px] text-rose-400 font-black">[Out of Inventory]</span>}
+                          </p>
+                          <p className="text-[11px] opacity-70 truncate">
+                            {it.dosage} · Quota: {it.remainingQty}/{it.prescribedQty} left
+                            {it.minPrice !== null && ` · From ₹${it.minPrice}/unit`}
+                          </p>
+                        </div>
+                      </label>
+
+                      {it.inStock && Number(it.remainingQty || 0) > 0 && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={rxSubmitted || sel.qty <= 1}
+                            onClick={() => {
+                              const next = [...rxSelection];
+                              next[idx] = { ...sel, qty: Math.max(1, (sel.qty || 1) - 1) };
+                              setRxSelection(next);
+                            }}
+                            className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 font-black disabled:opacity-40"
+                          >-</button>
+                          <span className="w-7 text-center font-black">{sel.qty || 1}</span>
+                          <button
+                            type="button"
+                            disabled={rxSubmitted || (sel.qty || 1) >= maxAllowed}
+                            onClick={() => {
+                              const next = [...rxSelection];
+                              next[idx] = { ...sel, qty: Math.min(maxAllowed, (sel.qty || 1) + 1) };
+                              setRxSelection(next);
+                            }}
+                            className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 font-black disabled:opacity-40"
+                          >+</button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {onAction && checklistItems.some(it => it.inStock && Number(it.remainingQty || 0) > 0) && (
+                <button
+                  type="button"
+                  disabled={rxSubmitted || !rxSelection.some((s, i) => s?.checked && checklistItems[i]?.inStock && Number(checklistItems[i]?.remainingQty || 0) > 0)}
+                  onClick={() => {
+                    const selected = checklistItems
+                      .map((it, idx) => ({ it, sel: rxSelection[idx] }))
+                      .filter(({ it, sel }) => sel?.checked && it.inStock && Number(it.remainingQty || 0) > 0)
+                      .map(({ it, sel }) => ({
+                        medicine_name: it.medicineName,
+                        quantity: Math.max(1, Math.min(Number(it.remainingQty || 1), Number(sel.qty || 1))),
+                        dosage: it.dosage || 'As directed'
+                      }));
+                    if (selected.length > 0) {
+                      setRxSubmitted(true);
+                      onAction('ORDER_FROM_PRESCRIPTION', selected);
+                    }
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider transition-all shadow-md"
+                >
+                  {rxSubmitted ? '✓ Sent to Kopargaon Pharmacies' : `Check Kopargaon Pharmacies (${rxSelection.filter((s, i) => s?.checked && checklistItems[i]?.inStock).length} Selected)`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 🗺️ Map View (FR4, FR12, FR22) */}
+          {!isUser && metadata?.mapData && (
+            <KopargaonMap
+              mapData={metadata.mapData}
+              onSelectPharmacy={canPickPharmacy ? handleSelectPharmacy : null}
+            />
+          )}
+
+          {/* 🏪 Ranked Connected Pharmacies Selector BEFORE Order Creation (FR22, FR23, FR25) */}
+          {!isUser && displayedPharmacies.length > 0 && (
+            <div className="p-4 rounded-2xl bg-black/5 border border-brand-border-color space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-brand-primary">
+                  <Building2 size={15} />
+                  <span>Choose Kopargaon Pharmacy</span>
+                </div>
+                {switchingPharm && <Loader2 size={14} />}
+              </div>
+
+              {/* Preference Filter Pills */}
+              {!metadata?.pharmacyChosen && !metadata?.superseded && (
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'best', label: '⭐ Nearest / Best' },
+                    { id: 'price', label: '💰 Lowest Price' },
+                    { id: 'rating', label: '🏆 Top Rated' },
+                    { id: '24x7', label: '🕒 24x7 Open' }
+                  ].map(pref => (
+                    <button
+                      key={pref.id}
+                      type="button"
+                      onClick={() => setActivePref(pref.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition-all ${activePref === pref.id
+                          ? 'bg-brand-primary text-white border-brand-primary shadow-sm'
+                          : 'bg-black/10 border-white/10 opacity-75 hover:opacity-100'
+                        }`}
+                    >
+                      {pref.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Dropdown Selection + Auto-Select Best Option */}
+              {!metadata?.pharmacyChosen && !metadata?.superseded && (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <select
+                      className="w-full appearance-none px-4 py-2.5 rounded-xl text-xs font-bold border border-brand-border-color bg-brand-card text-brand-text-primary focus:ring-2 focus:ring-brand-primary/20 outline-none pr-10 cursor-pointer"
+                      value={selectedDropdownPharmacyId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedDropdownPharmacyId(val);
+                        if (val) handleSelectPharmacy(val);
+                      }}
+                      disabled={switchingPharm}
+                    >
+                      <option value="">Select pharmacy from dropdown...</option>
+                      {displayedPharmacies.map((p, idx) => (
+                        <option key={p.pharmacyId} value={p.pharmacyId}>
+                          #{idx + 1} {p.name} — ₹{p.totalPrice} · {p.distanceKm} km · ★{p.rating}{p.isOpen24x7 ? ' (24x7)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none opacity-40" />
+                  </div>
+                  {displayedPharmacies[0] && (
+                    <button
+                      type="button"
+                      disabled={switchingPharm}
+                      onClick={() => handleSelectPharmacy(displayedPharmacies[0].pharmacyId, `Auto-selected #1 (${activePref})`)}
+                      className="px-4 py-2.5 rounded-xl bg-brand-primary text-white text-[10px] font-black uppercase tracking-wider hover:bg-brand-secondary transition-all shadow-md flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
+                    >
+                      <Star size={13} />
+                      <span>Auto Select Best (#1)</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {displayedPharmacies.map((p, idx) => {
+                  const isSelected = String(p.pharmacyId) === String(metadata.selectedPharmacyId);
+                  const isRecommended = idx === 0;
+                  return (
+                    <div
+                      key={p.pharmacyId}
+                      onClick={() => canPickPharmacy && handleSelectPharmacy(p.pharmacyId)}
+                      className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 text-xs ${canPickPharmacy ? 'cursor-pointer hover:border-brand-primary/50 hover:bg-brand-primary/5' : 'opacity-80'
+                        } ${isSelected
+                          ? 'bg-emerald-500/15 border-emerald-500/40'
+                          : 'bg-black/5 border-white/10'
+                        }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded bg-brand-primary/20 text-brand-primary text-[10px] font-black">#{idx + 1}</span>
+                          <span className="truncate">{p.name}</span>
+                          {p.isOpen24x7 && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                              24x7
+                            </span>
+                          )}
+                          {isRecommended && !isSelected && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                              Best Match
+                            </span>
+                          )}
+                          {isSelected && <span className="text-[10px] font-black text-emerald-500">✓ Selected</span>}
+                        </p>
+                        <p className="text-[11px] opacity-60 truncate">{p.address}</p>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right">
+                          <p className="font-black text-brand-primary">₹{p.totalPrice}</p>
+                          <p className="text-[10px] opacity-70 flex items-center justify-end gap-1">
+                            <span>{p.distanceKm} km</span> · <Star size={10} className="inline text-amber-400" /> <span>{p.rating}</span>
+                          </p>
+                        </div>
+                        {canPickPharmacy && (
+                          <button
+                            type="button"
+                            disabled={switchingPharm}
+                            onClick={(e) => { e.stopPropagation(); handleSelectPharmacy(p.pharmacyId); }}
+                            className="px-3 py-1.5 rounded-lg bg-brand-primary/15 hover:bg-brand-primary hover:text-white text-brand-primary font-black text-[10px] uppercase tracking-wider transition-all"
+                          >
+                            Select
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {!metadata?.pharmacyChosen && !metadata?.superseded && displayedPharmacies.length > 1 && (
+                <input
+                  type="text"
+                  value={exceptionReason}
+                  onChange={(e) => setExceptionReason(e.target.value)}
+                  placeholder="Optional reason if picking a non-#1 pharmacy (logged)..."
+                  className="w-full px-3 py-1.5 rounded-lg text-[11px] bg-black/10 border border-white/10 outline-none focus:border-brand-primary"
+                />
+              )}
+            </div>
+          )}
+
+          {/* 💳 Interactive Transaction Card (only when a real pending Order with _id & price exists) */}
+          {!isUser && Boolean(metadata?.order?._id || metadata?.orderId) && ['PROCESS_PAYMENT', 'PAYMENT'].includes(metadata?.intent) && (
             <div className={`mt-2 p-5 rounded-[1.5rem] border transition-all duration-500 bg-black/5 border-white/10`}>
               <div className="flex justify-between items-start mb-4">
                 <div className="flex-1">
@@ -207,7 +619,7 @@ export const ChatBubble = ({ role, content, metadata, timestamp }) => {
                     {metadata.items ? (
                       metadata.items.map((i, idx) => (
                         <span key={idx} className="text-[10px] font-bold bg-white/5 px-2 py-0.5 rounded-md border border-white/5">
-                          {i.quantity}x {i.medicine_name}
+                          {i.quantity}x {i.medicine_name || i.medicineName || i.name || 'Medication'}
                         </span>
                       ))
                     ) : <span className="text-xs font-bold">Prescription Order</span>}
@@ -215,11 +627,16 @@ export const ChatBubble = ({ role, content, metadata, timestamp }) => {
                 </div>
                 <div className="text-right ml-4">
                   <p className="text-[10px] font-black uppercase tracking-widest opacity-40 mb-1">PRICE</p>
-                  <p className="text-xl font-black text-brand-primary tracking-tight">₹{metadata.total_price || metadata.order?.totalAmount || '0.00'}</p>
+                  <p className="text-xl font-black text-brand-primary tracking-tight">₹{displayedPrice.toFixed(2)}</p>
                 </div>
               </div>
 
-              {paymentState === 'idle' ? (
+              {Boolean(metadata?.isPaid || metadata?.order?.paymentStatus === 'Paid' || (metadata?.order?.status && metadata.order.status !== 'PENDING')) ? (
+                <div className="w-full py-3.5 px-4 bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 rounded-2xl font-black uppercase tracking-widest text-[11px] flex items-center justify-center space-x-2">
+                  <Check size={16} />
+                  <span>Payment Completed</span>
+                </div>
+              ) : paymentState === 'idle' ? (
                 <button
                   onClick={handlePay}
                   className="w-full py-4 bg-brand-primary text-white rounded-2xl font-black uppercase tracking-widest text-[11px] shadow-xl shadow-brand-primary/30 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center space-x-3 group/btn relative overflow-hidden"
@@ -237,68 +654,27 @@ export const ChatBubble = ({ role, content, metadata, timestamp }) => {
             </div>
           )}
 
-          <div className={`flex items-center space-x-3 mt-2 pt-4 border-t border-white/5 ${isUser ? 'justify-end' : 'justify-start'}`}>
-            <span className="text-[10px] font-black uppercase tracking-widest opacity-30">
-              {timestamp || 'Now'}
-=======
-        <div className="flex flex-col space-y-1">
-          <p className="text-sm font-semibold leading-relaxed whitespace-pre-wrap">{content}</p>
-
-          {/* Dosage Dropdown for AI messages */}
-          {!isUser && metadata?.requiresDosage && metadata?.dosageOptions && !isSubmitted && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mt-4 p-4 rounded-2xl bg-brand-primary/5 border border-brand-primary/10 space-y-3"
-            >
-              <div className="flex items-center space-x-2 text-brand-primary">
-                <Pill size={16} />
-                <span className="text-[10px] font-black uppercase tracking-widest">Select Clinical Dosage</span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <div className="relative flex-1">
-                  <select
-                    className={`w-full appearance-none px-4 py-2.5 rounded-xl text-xs font-bold border border-brand-border-color bg-brand-card text-brand-text-primary focus:ring-2 focus:ring-brand-primary/20 outline-none pr-10`}
-                    value={selectedDosage}
-                    onChange={(e) => setSelectedDosage(e.target.value)}
-                  >
-                    <option value="">Choose dosage...</option>
-                    {metadata.dosageOptions.map((opt, i) => (
-                      <option key={i} value={opt}>{opt}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none opacity-40" />
-                </div>
-                <button
-                  disabled={!selectedDosage}
-                  onClick={handleDosageSubmit}
-                  className="px-6 py-2.5 bg-brand-primary text-white text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-brand-secondary disabled:opacity-50 transition-all active:scale-95 shadow-md shadow-brand-primary/10 flex items-center justify-center space-x-2"
-                >
-                  <Check size={14} />
-                  <span>Apply</span>
-                </button>
-              </div>
-              <p className="text-[9px] opacity-40 font-bold italic">* Required for medical precision and safety</p>
-            </motion.div>
-          )}
-
-          {isSubmitted && (
-            <div className="mt-2 flex items-center space-x-2 text-brand-success text-[10px] font-bold">
-              <Check size={12} />
-              <span>Dosage Confirmed</span>
-            </div>
-          )}
-
-          <div className={`flex items-center space-x-2 mt-2 pt-2 border-t border-white/10 ${isUser ? 'justify-end' : 'justify-start'}`}>
-            <span className={`text-[10px] font-black uppercase tracking-widest opacity-40`}>
-              {timestamp || 'Just now'}
->>>>>>> origin/AdminGayatri
-            </span>
-            {!isUser && (
-              <span className="flex items-center text-[9px] font-black uppercase tracking-widest text-brand-primary/60">
-                <ShieldCheck size={12} className="mr-1.5" /> 256-BIT ENCRYPTION
+          <div className={`flex items-center justify-between space-x-3 mt-2 pt-4 border-t border-white/5 ${isUser ? 'justify-end' : 'justify-start'}`}>
+            <div className="flex items-center space-x-3">
+              <span className="text-[10px] font-black uppercase tracking-widest opacity-30">
+                {timestamp || 'Now'}
               </span>
+              {!isUser && (
+                <span className="flex items-center text-[9px] font-black uppercase tracking-widest text-brand-primary/60">
+                  <ShieldCheck size={12} className="mr-1.5" /> 256-BIT ENCRYPTION
+                </span>
+              )}
+            </div>
+            {!isUser && (
+              <button
+                type="button"
+                onClick={() => speakText(content, metadata?.detectedLanguage || language)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-primary/10 hover:bg-brand-primary/20 text-brand-primary text-[10px] font-bold transition-all"
+                title="Listen to voice reply"
+              >
+                <Volume2 size={12} />
+                <span>Speak</span>
+              </button>
             )}
           </div>
         </div>

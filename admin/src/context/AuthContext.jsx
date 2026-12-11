@@ -20,6 +20,14 @@ export function AuthProvider({ children }) {
     return u;
   }, []);
 
+  const updateUser = useCallback((updatedUser) => {
+    setUser(prev => {
+      const merged = { ...(prev || {}), ...(updatedUser || {}), id: updatedUser?._id || updatedUser?.id || prev?.id };
+      localStorage.setItem('user', JSON.stringify(merged));
+      return merged;
+    });
+  }, []);
+
   const logout = useCallback(() => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -33,7 +41,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isAuthenticated: !!token, isInitializing }}>
+    <AuthContext.Provider value={{ user, token, login, updateUser, logout, isAuthenticated: !!token, isInitializing }}>
       {children}
     </AuthContext.Provider>
   );

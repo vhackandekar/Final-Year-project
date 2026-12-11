@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Activity, ShieldCheck } from 'lucide-react';
@@ -8,16 +8,28 @@ import { authAPI } from '../services/api';
 const Register = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [pharmacies, setPharmacies] = useState([]);
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
     phone: '',
     password: '',
     confirmPassword: '',
-    role: 'User'
+    role: 'USER',
+    pharmacyId: ''
   });
   const [isLoading, setIsLoading] = useState(false);
   const [showPopup, setShowPopup] = useState(false);
+
+  useEffect(() => {
+    authAPI.getPharmacies()
+      .then(res => {
+        const list = res.data || [];
+        setPharmacies(list);
+        if (list[0]?._id) setFormData(prev => ({ ...prev, pharmacyId: list[0]._id }));
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -29,12 +41,12 @@ const Register = () => {
     setIsLoading(true);
 
     try {
-      // Call backend registration
       await authAPI.register({
         name: formData.fullName,
         email: formData.email,
         password: formData.password,
-        role: formData.role.toUpperCase(), // Normalize to USER/ADMIN
+        role: formData.role.toUpperCase(),
+        pharmacyId: formData.role === 'ADMIN' ? formData.pharmacyId : undefined,
         phone: formData.phone
       });
 
@@ -146,10 +158,26 @@ const Register = () => {
               onChange={(e) => setFormData({ ...formData, role: e.target.value })}
               value={formData.role}
             >
-              <option value="User">User</option>
-              <option value="Admin">Admin</option>
+              <option value="USER">Patient (User)</option>
+              <option value="ADMIN">Pharmacy Admin</option>
+              <option value="PLATFORM_MONITOR">Platform Monitor</option>
             </select>
           </div>
+
+          {formData.role === 'ADMIN' && pharmacies.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-purple-300/70 ml-1">Assigned Kopargaon Pharmacy</label>
+              <select
+                className="w-full bg-[#141225] border border-purple-800 text-white rounded-lg px-4 py-3 text-sm focus:border-purple-400 focus:ring-2 focus:ring-purple-500/40 outline-none transition-all duration-300 appearance-none cursor-pointer"
+                onChange={(e) => setFormData({ ...formData, pharmacyId: e.target.value })}
+                value={formData.pharmacyId}
+              >
+                {pharmacies.map(p => (
+                  <option key={p._id} value={p._id}>{p.name} ({p.code})</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             type="submit"

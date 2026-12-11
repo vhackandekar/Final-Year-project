@@ -9,8 +9,8 @@ import {
   Tooltip, ResponsiveContainer, BarChart, Bar,
   PieChart, Pie, Cell, Legend
 } from 'recharts';
-import { getDashboardStats, getAllOrders, getMedicines } from '../utils/api';
-import { io } from 'socket.io-client';
+import { getDashboardStats, getAllOrders, getMedicines, getPharmacies } from '../utils/api';
+import { createAdminSocket } from '../utils/socketHelper';
 import toast from 'react-hot-toast';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -44,7 +44,10 @@ const CustomTooltip = ({ active, payload, label }) => {
 
 export default function Dashboard() {
   const { theme } = useTheme();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const isMonitor = user?.role === 'PLATFORM_MONITOR';
+  const [pharmacies, setPharmacies] = useState([]);
+  const [selectedPharmacyId, setSelectedPharmacyId] = useState('');
   const [stats, setStats] = useState(null);
   const [lowStockMedicines, setLowStockMedicines] = useState([]);
   const [salesData, setSalesData] = useState([]);
@@ -75,13 +78,14 @@ export default function Dashboard() {
 
 
 
-  const fetchDashboardData = async (isRefresh = false) => {
+  const fetchDashboardData = async (isRefresh = false, pharmId = selectedPharmacyId) => {
     try {
       if (!isRefresh) setLoading(true);
+      const filterPharm = isMonitor ? (pharmId || undefined) : undefined;
       const [statsRes, ordersRes, medicinesRes] = await Promise.all([
-        getDashboardStats(),
-        getAllOrders(),
-        getMedicines(),
+        getDashboardStats(filterPharm),
+        getAllOrders(filterPharm),
+        getMedicines(filterPharm),
       ]);
 
       setStats(statsRes.data);
@@ -179,16 +183,21 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (token) fetchDashboardData();
-  }, [token]);
+    if (token && isMonitor) {
+      getPharmacies().then(res => setPharmacies(res.data || [])).catch(() => {});
+    }
+  }, [token, isMonitor]);
+
+  useEffect(() => {
+    if (token) fetchDashboardData(false, selectedPharmacyId);
+  }, [token, selectedPharmacyId]);
 
 
   // Socket: refresh dashboard charts in real-time
   useEffect(() => {
-    const socket = io(import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000');
-    socket.emit('join', { role: 'ADMIN' });
+    const socket = createAdminSocket();
 
-    const refresh = () => fetchDashboardData(true);
+    const refresh = () => fetchDashboardData(true, selectedPharmacyId);
 
     socket.on('order_created', refresh);
     socket.on('order_updated_admin', refresh);
@@ -196,7 +205,7 @@ export default function Dashboard() {
     socket.on('stock_alert', refresh);
 
     return () => { socket.disconnect(); };
-  }, []);
+  }, [selectedPharmacyId]);
 
   const totalSales = stats?.totalSales || 0;
   const totalProfit = stats?.totalProfit || 0;
@@ -217,9 +226,32 @@ export default function Dashboard() {
 
   return (
     <div>
-      <div className="page-header">
-        <h1>Dashboard</h1>
-        <p>Welcome back! Here's what's happening at your pharmacy today.</p>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
+        <div>
+          <h1>Dashboard</h1>
+          <p>
+            {isMonitor
+              ? 'Platform Monitor overview across connected Kopargaon pharmacies.'
+              : `Welcome back! Here's what's happening at ${user?.pharmacyName || 'your pharmacy'} today.`}
+          </p>
+        </div>
+        {isMonitor && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+              Pharmacy Filter:
+            </label>
+            <select
+              className="filter-select"
+              value={selectedPharmacyId}
+              onChange={(e) => setSelectedPharmacyId(e.target.value)}
+            >
+              <option value="">All Kopargaon Pharmacies</option>
+              {pharmacies.map(p => (
+                <option key={p._id} value={p._id}>{p.name} ({p.code})</option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {/* Stats */}

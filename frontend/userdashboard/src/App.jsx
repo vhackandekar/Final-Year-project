@@ -13,9 +13,8 @@ import SettingsPage from './Pages/Settings';
 import HistoryPage from './Pages/History';
 import UploadPage from './Pages/Upload';
 import DeliveryProfilePage from './Pages/DeliveryProfilePage';
-import OrderDetails from './pages/OrderDetails';
-
-
+import OrderDetails from './Pages/OrderDetails';
+import PrescriptionsPage from './Pages/Prescriptions';
 
 import { AuthProvider } from './context/AuthContext';
 import PrivateRoute from './Component/PrivateRoute';
@@ -36,6 +35,7 @@ function App() {
         <Route path="/orders" element={<PrivateRoute><Layout><MyOrders /></Layout></PrivateRoute>} />
         <Route path="/orders/:orderId" element={<PrivateRoute><Layout><OrderDetails /></Layout></PrivateRoute>} />
         <Route path="/cart" element={<PrivateRoute><Layout><CartPage /></Layout></PrivateRoute>} />
+        <Route path="/prescriptions" element={<PrivateRoute><Layout><PrescriptionsPage /></Layout></PrivateRoute>} />
 
         <Route path="/history" element={<PrivateRoute><Layout><HistoryPage /></Layout></PrivateRoute>} />
         <Route path="/upload" element={<PrivateRoute><Layout><UploadPage /></Layout></PrivateRoute>} />

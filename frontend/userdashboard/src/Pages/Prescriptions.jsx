@@ -1,26 +1,37 @@
+
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-    FileText, CheckCircle2, AlertCircle,
-    Loader2, Sparkles, Search,
-    Eye, ArrowRight, ShieldCheck, Trash2,
-    FileSearch, AlertTriangle, RefreshCw, MessageSquare
+    Upload, FileText, CheckCircle2, AlertCircle,
+    Loader2, Sparkles, Clock, History, Search,
+    Eye, Calendar, ArrowRight, ShieldCheck, Trash2,
+    FileSearch, AlertTriangle, RefreshCw, X
 } from 'lucide-react';
 import { Card, Button, Badge, Toast } from '../Component/UI';
 import { medicineAPI, prescriptionAPI, stockAlertAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
-import { useSocket } from '../context/SocketContext';
+const getImageUrl = (url) => {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://')) return url;
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+    return `${backendUrl}${url.startsWith('/') ? '' : '/'}${url}`;
+};
 
 const PrescriptionsPage = () => {
     const { user } = useAuth();
     const { theme } = useTheme();
-    const socket = useSocket();
 
     const [prescriptions, setPrescriptions] = useState([]);
+    const [medicines, setMedicines] = useState([]);
+    const [selectedMedicine, setSelectedMedicine] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
+    const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+    const [file, setFile] = useState(null);
+    const [isUploading, setIsUploading] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
+    const [viewingInsights, setViewingInsights] = useState(null);
 
     const [showToast, setShowToast] = useState(false);
     const [toastMsg, setToastMsg] = useState('');
@@ -37,29 +48,58 @@ const PrescriptionsPage = () => {
         }
     };
 
+    const fetchMedicines = async () => {
+        try {
+            const { data } = await medicineAPI.getAll();
+            setMedicines(data);
+        } catch (err) {
+            console.error("Failed to fetch medicines:", err);
+        }
+    };
 
     useEffect(() => {
         fetchPrescriptions();
+        fetchMedicines();
+    }, []);
 
-        if (socket) {
-            socket.on('prescription_updated', (updatedPresc) => {
-                setPrescriptions(prev =>
-                    prev.map(p => p._id === updatedPresc._id ? updatedPresc : p)
-                );
-                setToastMsg(`Prescription for ${updatedPresc.medicineId?.name || 'Medication'} is now ${updatedPresc.status}`);
-                setToastType('info');
-                setShowToast(true);
-            });
-
-            return () => socket.off('prescription_updated');
+    const handleUpload = async (e) => {
+        e.preventDefault();
+        if (!selectedMedicine || !file) {
+            setToastMsg("Please search/select a medicine and attach a file.");
+            setToastType('error');
+            setShowToast(true);
+            return;
         }
-    }, [socket]);
 
+        setIsUploading(true);
+        const formData = new FormData();
+        formData.append('userId', user.id);
+        formData.append('medicineId', selectedMedicine._id);
+        formData.append('prescription', file);
+
+        try {
+            await prescriptionAPI.upload(formData);
+            setToastMsg("Upload successful. Clinical verification started.");
+            setToastType('success');
+            setShowToast(true);
+            setFile(null);
+            setSelectedMedicine(null);
+            setSearchTerm('');
+            fetchPrescriptions();
+        } catch (err) {
+            setToastMsg(err.response?.data?.error || "Upload failed");
+            setToastType('error');
+            setShowToast(true);
+        } finally {
+            setIsUploading(false);
+        }
+    };
 
     const getStatusBadge = (status) => {
         switch (status) {
             case 'VERIFIED': return <Badge variant="success">Verified</Badge>;
             case 'REJECTED': return <Badge variant="error">Rejected</Badge>;
+            case 'EXPIRED': return <Badge variant="error">Expired</Badge>;
             case 'PENDING_ADMIN_REVIEW': return <Badge variant="warning">Reviewing</Badge>;
             case 'UPLOADED': return <Badge variant="info">Scanning...</Badge>;
             default: return <Badge variant="info">Processing</Badge>;
@@ -97,155 +137,9 @@ const PrescriptionsPage = () => {
                 </button>
             </div>
 
-            <div className="grid lg:grid-cols-3 gap-8">
-                {/* 1. Chatbot Redirect Info - ALWAYS VISIBLE */}
-                <div className="lg:col-span-3">
-                    <Card className="bg-brand-primary/5 border-brand-primary/20 border-dashed p-6 flex flex-col md:flex-row items-center justify-between gap-6">
-                        <div className="flex items-center space-x-4">
-                            <div className="p-3 bg-brand-primary/10 rounded-2xl text-brand-primary">
-                                <MessageSquare size={24} />
-                            </div>
-                            <div>
-                                <h4 className="font-black text-lg text-brand-text-primary">New Upload Workflow</h4>
-                                <p className="text-sm opacity-60 text-brand-text-secondary">To upload a new prescription, please use the 📎 icon in the <strong>AI Pharmacist Chatbot</strong>. Our AI will automatically identify the medication and verify it in real-time.</p>
-                            </div>
-                        </div>
-<<<<<<< HEAD
-                        <Button
-                            onClick={() => window.location.href = '/chat'}
-                            className="whitespace-nowrap flex items-center gap-2 group"
-                        >
-                            Open Chatbot <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                        </Button>
-=======
-
-                        <form onSubmit={handleUpload} className="space-y-6">
-                            <div className="space-y-2 relative">
-                                <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">Search Medication</label>
-                                <div className="relative">
-                                    <input
-                                        type="text"
-                                        placeholder="Type medicine name..."
-                                        value={selectedMedicine ? selectedMedicine.name : searchTerm}
-                                        onChange={(e) => {
-                                            setSearchTerm(e.target.value);
-                                            setSelectedMedicine(null);
-                                            setIsDropdownOpen(true);
-                                        }}
-                                        onFocus={() => setIsDropdownOpen(true)}
-                                        className="w-full bg-brand-background border border-brand-border-color rounded-xl px-4 py-3.5 text-sm font-bold text-brand-text-primary outline-none focus:border-brand-primary/50 transition-all shadow-inner"
-                                    />
-                                    {selectedMedicine && (
-                                        <button
-                                            type="button"
-                                            onClick={() => { setSelectedMedicine(null); setSearchTerm(''); }}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-brand-hover-tint rounded-lg text-rose-500"
-                                        >
-                                            <X size={14} />
-                                        </button>
-                                    )}
-                                </div>
-
-                                {/* Custom Autocomplete Dropdown */}
-                                <AnimatePresence>
-                                    {isDropdownOpen && !selectedMedicine && searchTerm.length > 0 && (
-                                        <motion.div
-                                            initial={{ opacity: 0, y: -10 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, y: -10 }}
-                                            className="absolute z-50 w-full mt-2 bg-brand-card border border-brand-border-color rounded-2xl shadow-2xl max-h-60 overflow-y-auto backdrop-blur-xl"
-                                        >
-                                            {medicines.filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase())).length > 0 ? (
-                                                medicines
-                                                    .filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase()))
-                                                    .map(m => (
-                                                        <button
-                                                            key={m._id}
-                                                            type="button"
-                                                            onClick={() => {
-                                                                if (m.stock > 0) {
-                                                                    setSelectedMedicine(m);
-                                                                    setIsDropdownOpen(false);
-                                                                }
-                                                            }}
-                                                            className={`w-full text-left px-4 py-3 hover:bg-brand-primary/10 transition-colors flex items-center justify-between group ${m.stock === 0 ? 'cursor-default opacity-80' : ''}`}
-                                                        >
-                                                            <div className="flex flex-col">
-                                                                <span className="text-sm font-bold text-brand-text-primary">{m.name}</span>
-                                                                <div className="flex items-center space-x-2">
-                                                                    <span className="text-[10px] opacity-40 uppercase font-black">{m.category || m.unitType}</span>
-                                                                    {m.stock === 0 && (
-                                                                        <span className="text-[9px] font-black text-rose-500 uppercase tracking-tighter bg-rose-500/10 px-1.5 py-0.5 rounded">Out of Stock</span>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-
-                                                            {m.stock > 0 ? (
-                                                                <ArrowRight size={14} className="opacity-0 group-hover:opacity-100 -translate-x-2 group-hover:translate-x-0 transition-all text-brand-primary" />
-                                                            ) : (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={async (e) => {
-                                                                        e.stopPropagation();
-                                                                        try {
-                                                                            const { data } = await stockAlertAPI.subscribe(m._id);
-                                                                            setToastMsg(data.message);
-                                                                            setToastType('success');
-                                                                            setShowToast(true);
-                                                                        } catch (err) {
-                                                                            setToastMsg(err.response?.data?.error || "Subscription failed");
-                                                                            setToastType('error');
-                                                                            setShowToast(true);
-                                                                        }
-                                                                    }}
-                                                                    className="px-3 py-1.5 bg-brand-primary text-white text-[9px] font-black uppercase tracking-widest rounded-lg hover:bg-brand-secondary transition-all shadow-sm shadow-brand-primary/20"
-                                                                >
-                                                                    Notify Me
-                                                                </button>
-                                                            )}
-                                                        </button>
-                                                    ))
-                                            ) : (
-                                                <div className="p-4 text-center text-[10px] font-black uppercase opacity-20 tracking-widest">
-                                                    No medicines matched
-                                                </div>
-                                            )}
-                                        </motion.div>
-                                    )}
-                                </AnimatePresence>
-                            </div>
-
-                            <div className="space-y-2">
-                                <label className="text-[10px] font-black uppercase tracking-widest opacity-40 ml-1">Document Source</label>
-                                <label className="group block cursor-pointer">
-                                    <input type="file" onChange={(e) => setFile(e.target.files[0])} className="hidden" accept="image/*,.pdf" />
-                                    <div className={`
-                                        w-full h-32 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center p-4 transition-all duration-300
-                                        ${file ? 'border-brand-primary bg-brand-primary/5 shadow-inner' : 'border-brand-border-color hover:border-brand-primary/30'}
-                                    `}>
-                                        <FileText size={20} className={file ? 'text-brand-primary animate-bounce' : 'opacity-20'} />
-                                        <span className="text-[10px] font-black uppercase tracking-widest mt-2 truncate w-full text-center">
-                                            {file ? file.name : 'Attach Prescription'}
-                                        </span>
-                                    </div>
-                                </label>
-                            </div>
-
-                            <Button
-                                type="submit"
-                                className="w-full py-4 uppercase tracking-[0.2em] text-[10px] shadow-lg shadow-brand-primary/20"
-                                disabled={isUploading || !file}
-                                loading={isUploading}
-                            >
-                                Start Autonomous Scan
-                            </Button>
-                        </form>
->>>>>>> origin/AdminGayatri
-                    </Card>
-                </div>
-
-                {/* 2. Verification History - Full Width */}
-                <div className="lg:col-span-3 space-y-4">
+            <div className="space-y-4">
+                {/* Verification History */}
+                <div className="space-y-4">
                     {isLoading ? (
                         <div className="flex flex-col items-center justify-center py-20 space-y-4">
                             <Loader2 className="animate-spin text-brand-primary opacity-20" size={32} />
@@ -272,23 +166,34 @@ const PrescriptionsPage = () => {
                                     >
                                         <Card className="p-5 flex items-center gap-6 relative overflow-hidden group hover:border-brand-primary/30 transition-all duration-300 shadow-sm hover:shadow-xl">
                                             {/* Media Preview */}
-                                            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-brand-background flex-shrink-0 border border-brand-border-color p-1">
-                                                <img
-                                                    src={`http://localhost:5000${presc.imageUrl}`}
-                                                    className="w-full h-full object-cover rounded-xl opacity-80 group-hover:opacity-100 transition-opacity"
-                                                />
+                                            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-brand-background flex-shrink-0 border border-brand-border-color p-1 flex items-center justify-center">
+                                                {presc.imageUrl ? (
+                                                    <img
+                                                        src={getImageUrl(presc.imageUrl)}
+                                                        className="w-full h-full object-cover rounded-xl opacity-80 group-hover:opacity-100 transition-opacity"
+                                                        alt={presc.medicineId?.name || "Prescription"}
+                                                    />
+                                                ) : (
+                                                    <FileText size={24} className="text-slate-400 opacity-60" />
+                                                )}
                                             </div>
 
                                             {/* Identity & Status */}
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center justify-between mb-2">
-                                                    <div className="flex flex-col">
+                                                    <div className="flex flex-col min-w-0">
                                                         <h4 className="font-black text-base truncate flex items-center">
-                                                            {presc.medicineId?.name || 'Medication'}
-                                                            {presc.status === 'VERIFIED' && <CheckCircle2 size={14} className="ml-2 text-emerald-500" />}
+                                                            {presc.extractedData?.detectedMedicines?.length
+                                                                ? presc.extractedData.detectedMedicines.join(', ')
+                                                                : (presc.medicineId?.name || 'Medication')}
+                                                            {presc.status === 'VERIFIED' && <CheckCircle2 size={14} className="ml-2 text-emerald-500 shrink-0" />}
                                                         </h4>
-                                                        <span className="text-[10px] font-bold opacity-30 uppercase flex items-center mt-0.5">
-                                                            Uploaded {new Date(presc.createdAt).toLocaleDateString()}
+                                                        <span className="text-[10px] font-bold opacity-50 uppercase flex items-center gap-2 mt-0.5 flex-wrap">
+                                                            <span>Uploaded {new Date(presc.createdAt).toLocaleDateString()}</span>
+                                                            {presc.drugClass && <span>· {presc.drugClass}</span>}
+                                                            {presc.validTill && presc.status === 'VERIFIED' && (
+                                                                <span>· Valid till {new Date(presc.validTill).toLocaleDateString('en-IN')}</span>
+                                                            )}
                                                         </span>
                                                     </div>
                                                     {getStatusBadge(presc.status)}
@@ -310,26 +215,47 @@ const PrescriptionsPage = () => {
                                                     </div>
                                                 </div>
 
+                                                {/* PER-MEDICINE DISPENSING QUOTA */}
+                                                {Array.isArray(presc.dispensingLedger) && presc.dispensingLedger.length > 0 && presc.status === 'VERIFIED' && (
+                                                    <div className="flex flex-wrap gap-2 mt-3">
+                                                        {presc.dispensingLedger.map((row, rIdx) => (
+                                                            <span key={rIdx} className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-brand-primary/10 border border-brand-primary/20 text-brand-primary">
+                                                                {row.medicineName}: {row.remainingQty}/{row.prescribedQty} left
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
+
                                                 {/* CLINICAL NOTES */}
-                                                {presc.extractedData?.validationNotes && presc.status !== 'VERIFIED' && (
+                                                {(presc.rejectionReason || presc.extractedData?.validationNotes) && presc.status !== 'VERIFIED' && (
                                                     <p className="text-[9px] font-bold text-amber-500 mt-3 italic leading-tight flex items-center bg-amber-500/5 p-2 rounded-lg border border-amber-500/10">
                                                         <AlertTriangle size={12} className="mr-2 flex-shrink-0" />
-                                                        {presc.extractedData.validationNotes}
+                                                        {presc.rejectionReason || presc.extractedData.validationNotes}
                                                     </p>
                                                 )}
                                             </div>
 
                                             {/* Actions */}
                                             <div className="flex flex-col gap-2">
-                                                <a
-                                                    href={`http://localhost:5000${presc.imageUrl}`}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="p-3 bg-brand-hover-tint text-brand-text-secondary rounded-xl hover:text-brand-primary transition-all hover:bg-brand-primary/10"
-                                                    title="View Original"
+                                                <button
+                                                    onClick={() => setViewingInsights(viewingInsights === presc._id ? null : presc._id)}
+                                                    className={`p-3 rounded-xl transition-all ${viewingInsights === presc._id ? 'bg-brand-primary text-white' : 'bg-brand-hover-tint text-brand-text-secondary hover:text-brand-primary hover:bg-brand-primary/10'}`}
+                                                    type="button"
+                                                    title="View Extraction Insights"
                                                 >
-                                                    <Eye size={16} />
-                                                </a>
+                                                    <FileSearch size={16} />
+                                                </button>
+                                                {presc.imageUrl ? (
+                                                    <a
+                                                        href={getImageUrl(presc.imageUrl)}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="p-3 bg-brand-hover-tint text-brand-text-secondary rounded-xl hover:text-brand-primary transition-all hover:bg-brand-primary/10"
+                                                        title="View Original"
+                                                    >
+                                                        <Eye size={16} />
+                                                    </a>
+                                                ) : null}
                                                 <button
                                                     onClick={() => handleDelete(presc._id)}
                                                     className="p-3 bg-brand-hover-tint text-rose-500 rounded-xl hover:bg-rose-500/10 transition-all"
@@ -338,6 +264,34 @@ const PrescriptionsPage = () => {
                                                     <Trash2 size={16} />
                                                 </button>
                                             </div>
+
+                                            {/* OCR Insights Overlay/Drawer */}
+                                            {viewingInsights === presc._id && (
+                                                <motion.div
+                                                    initial={{ height: 0, opacity: 0 }}
+                                                    animate={{ height: 'auto', opacity: 1 }}
+                                                    className="absolute inset-x-0 bottom-0 bg-brand-card border-t border-brand-border-color p-4 z-10"
+                                                >
+                                                    <div className="flex justify-between items-center mb-2">
+                                                        <h5 className="text-[10px] font-black uppercase tracking-widest opacity-60">Autonomous Extraction Insights</h5>
+                                                        <button onClick={() => setViewingInsights(null)} className="text-rose-500 hover:bg-rose-500/10 p-1 rounded-lg">
+                                                            <X size={12} />
+                                                        </button>
+                                                    </div>
+                                                    <div className="bg-brand-background rounded-xl p-3 border border-brand-border-color overflow-hidden">
+                                                        <pre className="text-[10px] font-mono text-emerald-500 overflow-x-auto">
+                                                            {JSON.stringify({
+                                                                engine: "Tesseract.js OCR",
+                                                                confidence: presc.extractedData?.confidence,
+                                                                medicines: presc.extractedData?.detectedMedicines,
+                                                                dosage: presc.extractedData?.dosage,
+                                                                doctor: presc.extractedData?.doctorName,
+                                                                timestamp: presc.createdAt
+                                                            }, null, 2)}
+                                                        </pre>
+                                                    </div>
+                                                </motion.div>
+                                            )}
                                         </Card>
                                     </motion.div>
                                 ))}
@@ -353,7 +307,7 @@ const PrescriptionsPage = () => {
                 type={toastType}
                 onClose={() => setShowToast(false)}
             />
-        </div>
+        </div >
     );
 };
 

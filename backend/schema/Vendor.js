@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const vendorSchema = new mongoose.Schema({
+    pharmacyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Pharmacy', default: null, index: true },
     name: { type: String, required: true },
     email: { type: String, required: true },
     phone: { type: String, required: true },

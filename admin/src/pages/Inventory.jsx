@@ -1,13 +1,33 @@
 import { useState, useEffect } from 'react';
 import { Package, Plus, Edit, Search, X, TrendingUp, DollarSign } from 'lucide-react';
-import { getMedicines, addMedicine, updateMedicine, getInventoryDetails } from '../utils/api';
+import { getMedicines, addMedicine, updateMedicine, getInventoryDetails, getPharmacies } from '../utils/api';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import { usePollingData } from '../hooks/usePollingData';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 
-const emptyForm = { name: '', dosage: '', unitType: 'tablets', stock: '', price: '', costPrice: '', prescriptionRequired: false };
+const emptyForm = {
+  name: '',
+  dosage: '',
+  unitType: 'tablets',
+  stock: '',
+  price: '',
+  costPrice: '',
+  expiryDate: '',
+  maxOrderQty: '',
+  genericName: '',
+  therapeuticClass: '',
+  alternatives: '',
+  pharmacyId: '',
+  prescriptionRequired: false,
+  isChronic: false
+};
 
 export default function Inventory() {
+  const { user } = useAuth();
+  const isMonitor = user?.role === 'PLATFORM_MONITOR';
+  const [pharmacies, setPharmacies] = useState([]);
+  const [selectedPharmacyId, setSelectedPharmacyId] = useState('');
   const [medicines, setMedicines] = useState([]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
@@ -18,12 +38,18 @@ export default function Inventory() {
   const [showPriceModal, setShowPriceModal] = useState(false);
   const [priceForm, setPriceForm] = useState({ costPrice: 0, price: 0 });
 
+  useEffect(() => {
+    if (isMonitor) {
+      getPharmacies().then(res => setPharmacies(res.data || [])).catch(() => {});
+    }
+  }, [isMonitor]);
+
   // Use polling hook for real-time inventory updates (every 10 seconds)
   const { data: inventoryData, loading, error, refetch } = usePollingData(
-    () => getInventoryDetails().then(res => res.data),
+    () => getInventoryDetails(isMonitor ? (selectedPharmacyId || undefined) : undefined).then(res => res.data),
     10000,
     true,
-    []
+    [selectedPharmacyId, isMonitor]
   );
 
   // Update medicines when inventory data changes
@@ -50,12 +76,26 @@ export default function Inventory() {
     }
   };
 
-  const openAdd = () => { setEditing(null); setForm(emptyForm); setShowModal(true); };
+  const openAdd = () => {
+    setEditing(null);
+    setForm({
+      ...emptyForm,
+      pharmacyId: isMonitor ? (selectedPharmacyId || pharmacies[0]?._id || '') : (user?.pharmacyId || '')
+    });
+    setShowModal(true);
+  };
   const openEdit = (med) => {
     setEditing(med);
     setForm({
       ...med,
-      costPrice: med.costPrice ?? 0
+      costPrice: med.costPrice ?? 0,
+      expiryDate: med.expiryDate ? new Date(med.expiryDate).toISOString().split('T')[0] : '',
+      maxOrderQty: med.maxOrderQty ?? '',
+      genericName: med.genericName || '',
+      therapeuticClass: med.therapeuticClass || '',
+      alternatives: Array.isArray(med.alternatives) ? med.alternatives.join(', ') : (med.alternatives || ''),
+      pharmacyId: med.pharmacyId?._id || med.pharmacyId || '',
+      isChronic: !!med.isChronic
     });
     setShowModal(true);
   };
@@ -91,10 +131,17 @@ export default function Inventory() {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!editing && isMonitor && !form.pharmacyId) {
+      toast.error('Please select a target pharmacy');
+      return;
+    }
     setSaving(true);
     try {
-      console.log('--- SAVE START ---');
-      console.log('Form State Raw:', form);
+      const parsedAlternatives = String(form.alternatives || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
       const payload = {
         name: form.name,
         dosage: form.dosage,
@@ -102,11 +149,15 @@ export default function Inventory() {
         stock: Number(form.stock),
         price: Number(form.price),
         costPrice: Number(form.costPrice),
-        prescriptionRequired: !!form.prescriptionRequired
+        expiryDate: form.expiryDate || null,
+        maxOrderQty: form.maxOrderQty ? Number(form.maxOrderQty) : undefined,
+        genericName: form.genericName || '',
+        therapeuticClass: form.therapeuticClass || '',
+        alternatives: parsedAlternatives,
+        prescriptionRequired: !!form.prescriptionRequired,
+        isChronic: !!form.isChronic,
+        ...(!editing && isMonitor && form.pharmacyId ? { pharmacyId: form.pharmacyId } : {})
       };
-      console.log('Final Payload prepared:', payload);
-
-      console.log('Sending Update Payload:', payload);
 
       if (editing) {
         const res = await updateMedicine(editing._id, payload);
@@ -121,8 +172,7 @@ export default function Inventory() {
       refetch(); // Still refetch to sync background analytics
     } catch (error) {
       console.error('Save error:', error);
-      toast.error('Failed to save changes. Please try again.');
-      setShowModal(false);
+      toast.error(error?.response?.data?.error || 'Failed to save changes. Please try again.');
     } finally { setSaving(false); }
   };
 
@@ -151,7 +201,13 @@ export default function Inventory() {
       <div className="page-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
         <div>
           <h1>Inventory</h1>
-          <p>Manage medicines and stock levels</p>
+          <p>
+            {isMonitor
+              ? (selectedPharmacyId
+                ? `Scoped to ${pharmacies.find(p => p._id === selectedPharmacyId)?.name || 'Selected Pharmacy'}`
+                : 'Managing medicines across all connected Kopargaon pharmacies')
+              : `Manage medicines and stock levels${user?.pharmacyName ? ` — ${user.pharmacyName}` : ''}`}
+          </p>
         </div>
         <button className="btn btn-primary" onClick={openAdd}>
           <Plus size={16} /> Add Medicine
@@ -169,6 +225,14 @@ export default function Inventory() {
             onChange={e => setSearch(e.target.value)}
           />
         </div>
+        {isMonitor && (
+          <select className="filter-select" value={selectedPharmacyId} onChange={e => setSelectedPharmacyId(e.target.value)}>
+            <option value="">All Pharmacies</option>
+            {pharmacies.map(p => (
+              <option key={p._id} value={p._id}>{p.name}</option>
+            ))}
+          </select>
+        )}
         <select className="filter-select" value={filter} onChange={e => setFilter(e.target.value)}>
           <option value="all">All Medicines</option>
           <option value="low">Low Stock</option>
@@ -188,12 +252,14 @@ export default function Inventory() {
             <thead>
               <tr>
                 <th>Medicine Name</th>
+                {isMonitor && <th>Pharmacy</th>}
                 <th>Dosage</th>
                 <th>Unit Type</th>
                 <th>Stock</th>
                 <th>Cost Price</th>
                 <th>Selling Price</th>
                 <th>Unit Profit</th>
+                <th>Expiry Date</th>
                 <th>Rx Required</th>
                 <th>Status</th>
                 <th>Actions</th>
@@ -204,7 +270,17 @@ export default function Inventory() {
                 <tr key={med._id}>
                   <td>
                     <div style={{ fontWeight: 600 }}>{med.name}</div>
+                    {(med.genericName || med.isChronic) && (
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {med.genericName}{med.genericName && med.isChronic ? ' · ' : ''}{med.isChronic ? 'Chronic Rx' : ''}
+                      </div>
+                    )}
                   </td>
+                  {isMonitor && (
+                    <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                      {med.pharmacyId?.name || 'Unassigned'}
+                    </td>
+                  )}
                   <td style={{ color: 'var(--text-secondary)' }}>{med.dosage}</td>
                   <td style={{ color: 'var(--text-secondary)', textTransform: 'capitalize' }}>{med.unitType}</td>
                   <td>
@@ -229,6 +305,9 @@ export default function Inventory() {
                   <td style={{ fontWeight: 600 }}>₹{med.price?.toLocaleString()}</td>
                   <td style={{ color: 'var(--accent-green)', fontWeight: 600 }}>
                     ₹{(med.price - (med.costPrice || 0)).toLocaleString()}
+                  </td>
+                  <td style={{ fontSize: 12, color: med.expiryDate && new Date(med.expiryDate) <= new Date() ? 'var(--accent-red)' : 'var(--text-secondary)' }}>
+                    {med.expiryDate ? new Date(med.expiryDate).toLocaleDateString('en-IN') : 'Not Set'}
                   </td>
                   <td>
                     <span style={{
@@ -285,6 +364,28 @@ export default function Inventory() {
             </div>
             <form onSubmit={handleSave}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
+                {isMonitor && (
+                  <div className="form-group" style={{ gridColumn: '1/-1' }}>
+                    <label className="form-label">Target Pharmacy</label>
+                    {editing ? (
+                      <div className="form-control" style={{ opacity: 0.75, background: 'var(--bg-secondary)' }}>
+                        {editing.pharmacyId?.name || pharmacies.find(p => p._id === form.pharmacyId)?.name || 'Assigned Pharmacy'}
+                      </div>
+                    ) : (
+                      <select
+                        className="form-control"
+                        value={form.pharmacyId}
+                        onChange={e => setForm(p => ({ ...p, pharmacyId: e.target.value }))}
+                        required
+                      >
+                        <option value="">Select pharmacy...</option>
+                        {pharmacies.map(p => (
+                          <option key={p._id} value={p._id}>{p.name} ({p.code})</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
                 <div className="form-group" style={{ gridColumn: '1/-1' }}>
                   <label className="form-label">Medicine Name</label>
                   <input className="form-control" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} required placeholder="e.g. Paracetamol 500mg" />
@@ -314,8 +415,28 @@ export default function Inventory() {
                   <label className="form-label">Selling Price (₹ Sell)</label>
                   <input type="number" className="form-control" value={form.price} onChange={e => setForm(p => ({ ...p, price: e.target.value }))} required min="0" placeholder="2550" />
                 </div>
+                <div className="form-group">
+                  <label className="form-label">Expiry Date</label>
+                  <input type="date" className="form-control" value={form.expiryDate || ''} onChange={e => setForm(p => ({ ...p, expiryDate: e.target.value }))} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Max Qty / Order (Optional)</label>
+                  <input type="number" className="form-control" value={form.maxOrderQty || ''} onChange={e => setForm(p => ({ ...p, maxOrderQty: e.target.value }))} min="1" placeholder="10" />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Generic Name (Optional)</label>
+                  <input className="form-control" value={form.genericName || ''} onChange={e => setForm(p => ({ ...p, genericName: e.target.value }))} placeholder="e.g. Acetaminophen" />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Therapeutic Class (Optional)</label>
+                  <input className="form-control" value={form.therapeuticClass || ''} onChange={e => setForm(p => ({ ...p, therapeuticClass: e.target.value }))} placeholder="e.g. Analgesic / Antipyretic" />
+                </div>
+                <div className="form-group" style={{ gridColumn: '1/-1' }}>
+                  <label className="form-label">Alternative Medicines (Comma-Separated, Optional)</label>
+                  <input className="form-control" value={form.alternatives || ''} onChange={e => setForm(p => ({ ...p, alternatives: e.target.value }))} placeholder="e.g. Dolo 650, Crocin 500" />
+                </div>
               </div>
-              <div className="form-group">
+              <div className="form-group" style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -324,6 +445,15 @@ export default function Inventory() {
                     style={{ width: 16, height: 16, accentColor: 'var(--brand)' }}
                   />
                   <span className="form-label" style={{ margin: 0 }}>Prescription Required</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={!!form.isChronic}
+                    onChange={e => setForm(p => ({ ...p, isChronic: e.target.checked }))}
+                    style={{ width: 16, height: 16, accentColor: 'var(--brand)' }}
+                  />
+                  <span className="form-label" style={{ margin: 0 }}>Chronic Medication (Reusable Rx)</span>
                 </label>
               </div>
               <div className="modal-footer">

@@ -6,7 +6,7 @@ import { updateProfile } from '../utils/api';
 import toast from 'react-hot-toast';
 
 export default function Settings() {
-  const { user, login: updateLocalUser } = useAuth();
+  const { user, updateUser } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState('profile');
   const [profile, setProfile] = useState({
@@ -58,7 +58,7 @@ export default function Settings() {
         phone: profile.phone
       });
       // Update global context so header/sidebar reflect changes
-      updateLocalUser && updateLocalUser(data, localStorage.getItem('token'));
+      updateUser && updateUser(data);
       toast.success('Profile updated successfully!');
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to update profile');

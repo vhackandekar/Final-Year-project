@@ -5,7 +5,7 @@ const inventoryLogSchema = new mongoose.Schema({
     change: { type: Number, required: true }, // Positive or negative
     reason: {
         type: String,
-        enum: ['ORDER_PLACED', 'REFILL', 'MANUAL_UPDATE', 'ORDER_FULFILLED', 'RESTOCK'],
+        enum: ['ORDER', 'ORDER_PLACED', 'ORDER_DELIVERED', 'REFILL', 'MANUAL_UPDATE', 'ORDER_FULFILLED', 'RESTOCK', 'ADMIN_OVERRIDE'],
         required: true
     },
 }, { timestamps: true });

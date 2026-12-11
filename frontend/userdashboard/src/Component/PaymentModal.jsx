@@ -5,26 +5,36 @@ import {
     Smartphone, Building2, Apple, Wallet, Info
 } from 'lucide-react';
 
-const PaymentModal = ({ isOpen, onClose, amount, onPaymentSuccess, orderId }) => {
+const PaymentModal = ({ isOpen, onClose, amount, onPaymentSuccess, orderId, order }) => {
     const [step, setStep] = useState('selection'); // selection, processing, success
     const [method, setMethod] = useState(null);
     const [cardDetails, setCardDetails] = useState({ number: '', expiry: '', cvv: '', name: '' });
 
+    const resolvedAmount = Number(
+        amount ||
+        order?.totalAmount ||
+        order?.total_price ||
+        order?.amount ||
+        order?.price ||
+        order?.pendingOrderData?.totalAmount ||
+        order?.items?.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0) ||
+        0
+    );
+
     const handlePayment = async (e) => {
         if (e) e.preventDefault();
         setStep('processing');
-
-        // Simulate API call to backend payment processor
-        setTimeout(() => {
+        try {
+            await onPaymentSuccess({ method, orderId, amount: resolvedAmount });
             setStep('success');
             setTimeout(() => {
-                onPaymentSuccess({ method, orderId });
                 onClose();
-                // Reset state for next time
                 setStep('selection');
                 setMethod(null);
-            }, 2000);
-        }, 2500);
+            }, 800);
+        } catch {
+            setStep('selection');
+        }
     };
 
     const methods = [
@@ -86,7 +96,7 @@ const PaymentModal = ({ isOpen, onClose, amount, onPaymentSuccess, orderId }) =>
                             >
                                 <div className="bg-purple-500/5 p-6 rounded-2xl border border-purple-500/10 flex items-center justify-between">
                                     <span className="text-white/60 font-medium">Amount Payable</span>
-                                    <span className="text-3xl font-black text-white">₹{amount?.toFixed(2)}</span>
+                                    <span className="text-3xl font-black text-white">₹{resolvedAmount.toFixed(2)}</span>
                                 </div>
 
                                 <div className="space-y-3">
@@ -96,8 +106,8 @@ const PaymentModal = ({ isOpen, onClose, amount, onPaymentSuccess, orderId }) =>
                                             key={m.id}
                                             onClick={() => setMethod(m.id)}
                                             className={`w-full flex items-center p-4 rounded-2xl border transition-all ${method === m.id
-                                                    ? 'bg-purple-500/10 border-purple-500/50 shadow-lg shadow-purple-500/5'
-                                                    : 'bg-white/5 border-white/5 hover:bg-white/10 hover:border-white/10'
+                                                ? 'bg-purple-500/10 border-purple-500/50 shadow-lg shadow-purple-500/5'
+                                                : 'bg-white/5 border-white/5 hover:bg-white/10 hover:border-white/10'
                                                 }`}
                                         >
                                             <div className="p-3 bg-white/5 rounded-xl mr-4">
@@ -215,7 +225,7 @@ const PaymentModal = ({ isOpen, onClose, amount, onPaymentSuccess, orderId }) =>
                                         onClick={handlePayment}
                                         className="flex-[2] py-4 bg-purple-600 text-white rounded-2xl font-black uppercase tracking-widest text-sm shadow-xl shadow-purple-600/20 hover:scale-[1.02] transition-all"
                                     >
-                                        Pay ₹{amount?.toFixed(2)}
+                                        Pay ₹{resolvedAmount.toFixed(2)}
                                     </button>
                                 </div>
                             </motion.div>

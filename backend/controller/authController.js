@@ -1,4 +1,5 @@
 const User = require('../schema/User');
+const Pharmacy = require('../schema/Pharmacy');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const twilio = require('twilio');
@@ -7,14 +8,57 @@ const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TO
 
 exports.register = async (req, res) => {
     try {
-        const { name, email, password, phone, role } = req.body;
+        const { name, email, password, phone, role: requestedRole, pharmacyId, pharmacyCode, pharmacyName, pharmacyAddress } = req.body;
 
         if (!name || !email || !password) {
             return res.status(400).json({ error: "Name, email and password are required." });
         }
 
-        // Handle role from frontend if provided, default to USER
-        const roleUpper = (role && role.toUpperCase() === 'ADMIN') ? 'ADMIN' : 'USER';
+        // --- VALIDATION: Email Format ---
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(email)) {
+            return res.status(400).json({ error: "Please enter a valid email address." });
+        }
+
+        // --- VALIDATION: Password Strength (Basic) ---
+        if (password.length < 6) {
+            return res.status(400).json({ error: "Password must be at least 6 characters long." });
+        }
+
+        // --- ROLE RESOLUTION (FR1): Supports Patient (USER), Pharmacy Admin (ADMIN), Platform Monitor (PLATFORM_MONITOR) ---
+        const normalizedRole = String(requestedRole || 'USER').toUpperCase();
+        const allowedRoles = ['USER', 'ADMIN', 'PLATFORM_MONITOR'];
+        const role = allowedRoles.includes(normalizedRole) ? normalizedRole : 'USER';
+
+        let resolvedPharmacyId = null;
+        if (role === 'ADMIN') {
+            if (pharmacyId) {
+                const foundPharm = await Pharmacy.findById(pharmacyId);
+                if (!foundPharm) return res.status(400).json({ error: "Selected pharmacy not found." });
+                resolvedPharmacyId = foundPharm._id;
+            } else if (pharmacyCode) {
+                const foundPharm = await Pharmacy.findOne({ code: pharmacyCode });
+                if (!foundPharm) return res.status(400).json({ error: "Pharmacy code not found." });
+                resolvedPharmacyId = foundPharm._id;
+            } else if (pharmacyName) {
+                const code = 'PHARM-' + Date.now().toString(36).toUpperCase();
+                const createdPharm = await Pharmacy.create({
+                    code,
+                    name: pharmacyName.trim(),
+                    address: pharmacyAddress || 'Kopargaon, Maharashtra 423601',
+                    city: 'Kopargaon',
+                    location: { type: 'Point', coordinates: [74.4780, 19.8885] }
+                });
+                resolvedPharmacyId = createdPharm._id;
+            } else {
+                // Default to first Kopargaon pharmacy if none passed explicitly
+                const firstPharm = await Pharmacy.findOne().sort({ createdAt: 1 });
+                if (!firstPharm) {
+                    return res.status(400).json({ error: "pharmacyId or pharmacyName is required for Pharmacy Admin registration." });
+                }
+                resolvedPharmacyId = firstPharm._id;
+            }
+        }
 
         const emailNorm = email.trim().toLowerCase();
         const existing = await User.findOne({ email: new RegExp(`^${emailNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
@@ -30,11 +74,17 @@ exports.register = async (req, res) => {
             email: email.trim().toLowerCase(),
             password: hashedPassword,
             phone: phone || '',
-            role: roleUpper,
+            role: role,
+            pharmacyId: resolvedPharmacyId,
             isVerified: false
         });
         await user.save();
-        res.status(201).json({ message: "User registered successfully", userId: user._id });
+        res.status(201).json({
+            message: "User registered successfully",
+            userId: user._id,
+            role: user.role,
+            pharmacyId: user.pharmacyId
+        });
     } catch (error) {
         console.error("Registration Error:", error);
         if (error.code === 11000) {
@@ -55,24 +105,40 @@ exports.login = async (req, res) => {
             return res.status(400).json({ error: "Email and password are required" });
         }
 
-        const user = await User.findOne({ email });
+        const user = await User.findOne({ email: email.trim().toLowerCase() }).populate('pharmacyId', 'name code address');
 
         if (!user) return res.status(401).json({ error: "Invalid credentials" });
 
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) return res.status(401).json({ error: "Invalid credentials" });
 
-        // JWT for FR-16 session management
+        // JWT for session management
+        const secret = process.env.JWT_SECRET;
+        if (!secret) {
+            console.error('❌ CRITICAL: JWT_SECRET environment variable is not defined.');
+            return res.status(500).json({ error: 'Server authentication configuration error.' });
+        }
+
+        const pharmacyIdStr = user.pharmacyId?._id ? user.pharmacyId._id.toString() : (user.pharmacyId ? user.pharmacyId.toString() : null);
+
         const token = jwt.sign(
-            { id: user._id, role: user.role },
-            process.env.JWT_SECRET || 'fallback_secret',
+            { id: user._id, role: user.role, pharmacyId: pharmacyIdStr },
+            secret,
             { expiresIn: '1d' }
         );
 
         res.json({
             message: "Login successful",
             token,
-            user: { id: user._id, name: user.name, role: user.role }
+            user: {
+                id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                pharmacyId: pharmacyIdStr,
+                pharmacyName: user.pharmacyId?.name || null,
+                location: user.location
+            }
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -82,12 +148,26 @@ exports.login = async (req, res) => {
 exports.getProfile = async (req, res) => {
     try {
         const userId = req.user.id;
-        const user = await User.findById(userId).select('-password');
+        const user = await User.findById(userId).select('-password').populate('pharmacyId', 'name code address');
         if (!user) return res.status(404).json({ error: "User not found" });
         res.json(user);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
+};
+
+exports.getPharmacies = async (req, res) => {
+    try {
+        const pharmacies = await Pharmacy.find({ isActive: true }).select('code name address city phone rating isOpen24x7 deliveryMinutes location rules');
+        res.json(pharmacies);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.getLandmarks = async (req, res) => {
+    const { KOPARGAON_LANDMARKS } = require('../data/kopargaonLocations');
+    res.json(KOPARGAON_LANDMARKS);
 };
 
 exports.updateProfile = async (req, res) => {
@@ -107,6 +187,7 @@ exports.updateProfile = async (req, res) => {
         delete updates.role;
         delete updates.email;
         delete updates._id;
+        delete updates.pharmacyId;
 
         const user = await User.findByIdAndUpdate(userId, { $set: updates }, { new: true }).select('-password');
         if (!user) return res.status(404).json({ error: "User not found" });
@@ -174,16 +255,23 @@ exports.verifyOTP = async (req, res) => {
             user.isVerified = true;
             await user.save();
 
+            const secret = process.env.JWT_SECRET;
+            if (!secret) {
+                console.error('❌ CRITICAL: JWT_SECRET environment variable is not defined.');
+                return res.status(500).json({ error: 'Server authentication configuration error.' });
+            }
+
+            const pharmacyIdStr = user.pharmacyId ? user.pharmacyId.toString() : null;
             const token = jwt.sign(
-                { id: user._id, role: user.role },
-                process.env.JWT_SECRET || 'fallback_secret',
+                { id: user._id, role: user.role, pharmacyId: pharmacyIdStr },
+                secret,
                 { expiresIn: '1d' }
             );
 
             res.status(200).json({
                 message: "Phone verified successfully",
                 token,
-                user: { id: user._id, name: user.name, email: user.email, role: user.role }
+                user: { id: user._id, name: user.name, email: user.email, role: user.role, pharmacyId: pharmacyIdStr }
             });
         } else {
             res.status(400).json({ error: "Invalid OTP" });
